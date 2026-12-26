@@ -1,0 +1,203 @@
+{
+  "package": "dsh-jingshen@0.5.2",
+  "release": "v0.5.2",
+  "commit": "a911b3e7c5f3ed40f03914d6f9af4f90f8fcc9ba",
+  "tree": "8ca87a9ee0ec9ca13541a29b2ac2b5f1ebb7949c",
+  "tagObject": "8a5c0b267daca0d7a9baf1e97ffe40d65e41e6fe",
+  "previousCommit": "e7ec767f4117cd4af0d1bf523e69db7aebf82879",
+  "homepage": "https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.2",
+  "dateUTC": "2026-12-26",
+  "environment": {
+    "system": "Linux x64",
+    "node": "26.15.1",
+    "sqlite": "3.54.1",
+    "npm": "12.2.3",
+    "webHost": "@deepseek-ai/dsh@0.4.0-rc.1",
+    "chromium": "156.0.8078.79",
+    "playwrightCore": "1.66.1",
+    "rustc": "1.101.0",
+    "target": "wasm32-unknown-unknown"
+  },
+  "policy": {
+    "status": "EFFECTIVE",
+    "date": "2026-12-26",
+    "manifest": "SEE LICENSE IN LICENSE",
+    "files": 19,
+    "licenseSha256": "e716c64ccc42e4799ed4ca57122ab08110f6627f373095b847afd4ba1c0d2932",
+    "noticeSha256": "77da4c9bc9abcae50e646a2b1cb17402d1db1c830060649e9ddc986af8f9bbdd",
+    "matchesPublicMain": true,
+    "priorMIT": "6d66f91815b720e18cfb2b3552043a0359236aec9a1a6917787900546f6ce550",
+    "legacyLicenseMatchesV051": true,
+    "mediaFilesUnchangedFromV051": 18,
+    "upstream": {
+      "commit": "8c32a9dc5d72c033816c6a8110b37f40cf94fba4",
+      "unchanged": 82,
+      "changes": [
+        "src/app/delivery.ts",
+        "src/app/resources.ts",
+        "src/deployment.ts",
+        "src/infra/paths.ts"
+      ]
+    },
+    "verifiedArchiveFiles": 28,
+    "manifestVerified": true,
+    "publicationChecks": true,
+    "negativeTests": 11
+  },
+  "build": {
+    "lib/client.js": "f40ae11565db66445757d3e431485013547165ee098b8aa361fdf1e99d857869",
+    "lib/history-worker.js": "3b394816ece71285f480b7cd16dc9e53799ef6d6c3bf8ff935cef6c0b5b61ae1",
+    "lib/index.js": "dc855a67ea5b0268b3d474509af0dd63a4599f0057fc2653f2ca01521e3d9e3b",
+    "lib/index.d.ts": "b0ca1e609b840a9abe2d136c04d70ea8a6a79a45884d55fd89d776710e70cf71",
+    "kernel/names.rs": "a4bc85314bf326107e05dc71b1dd3952f9ed2337822cb8a1351db4006cbe5282",
+    "kernel/names.wasm": "1dd0b4573a8236910164cfebdd6910c8635848e47c447b755337edee17bf9b13"
+  },
+  "sourceChecks": {
+    "typecheck": true,
+    "vitestFiles": 29,
+    "vitestPassed": 323,
+    "offlineEvolutionPassed": 6,
+    "wasmRecompiled": true,
+    "marketplaceParser": "0.4.0-rc.1"
+  },
+  "githubArchive": {
+    "name": "dsh-jingshen-0.5.2.tar.gz",
+    "url": "https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.2.tar.gz",
+    "sha256": "6f60983ef6875a9a4d795e9e75a5dc727f137c857ddede26ba17c55d14757f60",
+    "bytes": 9003508,
+    "members": 304,
+    "allFilesMatchTaggedTree": true,
+    "executableBitsMatch": true,
+    "directlyInstalled": true,
+    "rebuiltFromSourceAndRepackedIdentically": true
+  },
+  "standardPackage": {
+    "name": "dsh-jingshen-0.5.2.tgz",
+    "sha256": "4f356cb5f980ec887a7ff178a81e1e17a980e6086bd0c132d0d30b206793708d",
+    "integrity": "sha512-kKp4c4GiC3vLdYXGmmv6y4uwkHY5atEJpJeQYav8QNm5JKzk2i2ed5kdKvE6ndmSNBlTo9fJqDgFf/vh5W7hfA==",
+    "bytes": 8946605,
+    "unpackedBytes": 11388171,
+    "files": 285,
+    "command": "npm pack --ignore-scripts",
+    "directlyInstalled": true,
+    "publishedToNpm": false
+  },
+  "standardPackageRehearsal": {
+    "boots": [
+      {
+        "phase": "original",
+        "host": "0.3.0-rc.5",
+        "plugin": "0.5.1",
+        "login": true,
+        "unauthenticated": 401,
+        "storage": {
+          "workspace": 2,
+          "schedule": 2,
+          "target": "cwd"
+        }
+      },
+      {
+        "phase": "upgrade",
+        "host": "0.4.0-rc.1",
+        "plugin": "0.5.2",
+        "login": true,
+        "unauthenticated": 401,
+        "storage": {
+          "workspace": 3,
+          "schedule": 3,
+          "target": "workspaceId"
+        }
+      },
+      {
+        "phase": "restart",
+        "host": "0.4.0-rc.1",
+        "plugin": "0.5.2",
+        "login": true,
+        "unauthenticated": 401,
+        "storage": {
+          "workspace": 3,
+          "schedule": 3,
+          "target": "workspaceId"
+        }
+      },
+      {
+        "phase": "rollback",
+        "host": "0.3.0-rc.5",
+        "plugin": "0.5.1",
+        "login": true,
+        "unauthenticated": 401,
+        "storage": {
+          "workspace": 2,
+          "schedule": 2,
+          "target": "cwd"
+        }
+      }
+    ],
+    "rollback": {
+      "restoredAllFilesAndLinks": true,
+      "candidateStateHeldSeparately": true,
+      "oldScheduleRestored": true,
+      "integrity": "ok"
+    },
+    "checks": [
+      "In ask mode the fish chat invokes the earlier name and its actual premise without replaying the original conversation",
+      "An owner correction suspends the old consequence while the unchanged archived statement remains inspectable",
+      "The owner correction survives restart. Forgetting it restores neither version to the same chat question"
+    ]
+  },
+  "downloadedArchiveRehearsal": {
+    "host": "0.4.0-rc.1",
+    "memory": [
+      "In ask mode the fish chat invokes the earlier name and its actual premise without replaying the original conversation",
+      "An owner correction suspends the old consequence while the unchanged archived statement remains inspectable",
+      "The owner correction survives restart. Forgetting it restores neither version to the same chat question"
+    ],
+    "nativeTLSAndPairing": [
+      "Host login link, browser Cookie and authenticated chat",
+      "real cross-site browser POST rejected",
+      "anonymous 401 and non-owner 403 across 21 routes, wrong authority, scheme, origin, Fetch Metadata and missing marker",
+      "independent browser paired by owner in Remote Connection settings",
+      "paired fish chat and model change in both directions",
+      "paired browser paused, resumed, corrected live memory and exported the new state",
+      "fish expression received and acknowledged",
+      "native approval over WebSocket, real rejected and accepted isolated workspace operations",
+      "camera and microphone active, second owner cannot reuse media grants",
+      "device logout rejects the old cookie and leaves the first device signed in",
+      "revocation closed the active camera and microphone",
+      "signed expiry terminates a pending read and the Host rejects all covered routes after expiry or revocation"
+    ],
+    "proxyPrefixMedia": [
+      "consent before recording",
+      "native audio PCM matches capture",
+      "observation separated from owner text",
+      "mute, hangup and reconnect",
+      "one and two image inputs",
+      "model change aborts camera and pending audio",
+      "official DeepSeek ASR multipart WAV matches capture",
+      "mobile layout",
+      "Breeze playback and barge-in"
+    ]
+  },
+  "auditSnapshot": {
+    "asOf": "2026-12-26 UTC",
+    "scope": "npm audit on isolated installations including IM, IM connector and Playwright Core. Counts include dependent packages. Avoid public Internet deployment.",
+    "host": {
+      "total": 26,
+      "high": 11,
+      "moderate": 15
+    },
+    "priorHost": {
+      "version": "0.3.0-rc.5",
+      "total": 21
+    },
+    "pluginProductionOnly": 0,
+    "pluginWithDevelopment": 8,
+    "marketTools": 0
+  },
+  "limits": [
+    "Only Linux x64 executed. Windows x64, macOS arm64 and Linux arm64 had dependency and package file checks only.",
+    "Four browser scenarios timed out or lost an element in concurrent runs during acceptance. They passed serially with unchanged assertions and timeouts. Cause unresolved.",
+    "Isolated logins, local network, synthetic media and controlled providers. No live cloud model, real Claude, public deployment, production instance or physical device verification.",
+    "Checksums cover the downloaded bytes and do not prove copyright ownership or the legal effect of terms."
+  ]
+}
