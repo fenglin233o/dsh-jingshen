@@ -100,7 +100,7 @@ export async function verifyWorld({ mainId, request, run, inspect, stop, boot, e
   assert.equal((await boot()).mainId, mainId)
   await ready()
   await confirm(mainId, 'restart')
-  evidence('rc.5 MCP manager + stdio source: fresh conversation, native compression and restart all perform the learned pair, prioritizing the older linked memory', { calls: calls() })
+  evidence('0.4.0-rc.1 MCP manager + stdio source: fresh conversation, native compression and restart all perform the learned pair, prioritizing the older linked memory', { calls: calls() })
   const heldAt = calls().length
   await use(mainId, 'hold', { wait: false })
   await poll(() => calls().at(-1)?.[1] === 'hold', 'first MCP step waiting for a response')

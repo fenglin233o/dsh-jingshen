@@ -8,7 +8,7 @@ export const astra = 'gpt-6.3-astra'
 export const api = 'https://api.openai.com/v1'
 const asrPath = '/v1/tools/asr'
 
-/** rc.5 declares the effective route and its settings namespace separately.
+/** 0.4.0-rc.1 declares the effective route and its settings namespace separately.
  * Never infer a service from a model display name or a compatible wire format. */
 export function profileFor(ctx: Context, provider: string) {
   const entry = ctx.llm.listConfigurableProviders().find(item => item.provider === provider)

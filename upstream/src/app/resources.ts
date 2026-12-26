@@ -116,7 +116,7 @@ async function transcript(host: ResourceHost, ticketId: string) {
   const events: SessionEvent[] = []
   let beforeSeq: number | undefined, throughSeq: number | undefined
   for (;;) {
-    const page = await host.context.sessionController.page({ address: { kind: 'session', sessionId: workerSessionId(ticketId) as SessionId },
+    const page = await host.context.sessionController.events({ address: { kind: 'session', sessionId: workerSessionId(ticketId) as SessionId },
       beforeSeq, throughSeq, maxMessages: 100 }, new AbortController().signal)
     throughSeq ??= page.cursor
     events.unshift(...page.records.map(record => record.event as unknown as SessionEvent))

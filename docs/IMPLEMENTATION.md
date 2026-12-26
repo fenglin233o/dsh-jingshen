@@ -1,4 +1,6 @@
-# 实现与验证记录
+# 0.5.1 历史实现与验证
+
+0.5.2 的宿主、架构和命令见 [0.5.2 架构](ARCHITECTURE-0.5.2.md)与[版本验收](ACCEPTANCE-0.5.2.md)。以下保留旧版实测记录。
 
 本包为 `dsh-jingshen` 0.5.1，唯一目标宿主为 DeepSeek Harness **0.3.0-rc.5**。已验证 Linux 本机、非回环直连、原生 TLS 与带路径前缀的 HTTPS 代理。见[部署边界](DEPLOYMENT.md)。0.2.0 在 rc.3 上的记录作为升级基线保留在 [0.2.0 验证档案](https://github.com/fenglin233o/dsh-jingshen/blob/v0.2.0/docs/verification.json)。
 

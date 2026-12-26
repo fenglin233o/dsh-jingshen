@@ -1,3 +1,4 @@
+import { isClaude, modelNotice } from './model-policy.ts'
 import { cloudImages } from './media-route.ts'
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
@@ -307,7 +308,7 @@ export function registerVision(ctx: Context, options: {
   const toolOutput = { schema: {}, render: (_input: unknown, value: unknown) => [
     { type: 'text' as const, text: JSON.stringify(value) },
   ] }
-  // rc.5 has no register(definition, {when}) filter. Bind to the agent layer and check again on invocation.
+  // 0.4.0-rc.1 has no register(definition, {when}) filter. Bind to the agent layer and check again on invocation.
   const bind = (agent: Agent) => {
     if (agent.id !== options.mainId) throw new Error('视觉工具只属于精神主会话。')
     const check = (caller: Agent | undefined, signal: AbortSignal) => {
@@ -358,6 +359,7 @@ export function registerVision(ctx: Context, options: {
     if ('error' in resolved || !isMain(resolved.agent)) throw new VisionError('精神主会话不可用。')
     const agent = resolved.agent, selection = agent.model.current()
     if (!selection) throw new VisionError('请先在精神主会话选择支持图像的模型。')
+    if (isClaude(selection)) throw new VisionError(modelNotice)
     if (expected && !sameRoute(selection, expected)) throw new VisionError(changed)
     const model = await ctx.llm.resolveModelInfo(selection.provider, selection.model, AbortSignal.timeout(5000))
     requireVision(model.inputModalities)

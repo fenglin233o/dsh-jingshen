@@ -31,6 +31,7 @@ export declare const SessionsInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
   action: z.ZodLiteral<"create">;
   title: z.ZodString;
   cwd: z.ZodOptional<z.ZodString>;
+  workspaceId: z.ZodOptional<z.ZodString>;
   selection: z.ZodOptional<z.ZodObject<{
     provider: z.ZodString;
     model: z.ZodString;

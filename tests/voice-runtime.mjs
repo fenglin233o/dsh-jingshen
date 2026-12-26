@@ -1,4 +1,4 @@
-/** Test the voice cut against the exact rc.5 native generation and inbox. */
+/** Test the voice cut against the exact 0.4.0-rc.1 native generation and inbox. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 

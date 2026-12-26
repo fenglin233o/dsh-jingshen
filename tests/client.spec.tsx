@@ -398,3 +398,36 @@ it('事情保留原有经验历史并能停止具体任务，没有预定阶段�
   await view.click('停止这件事')
   expect(fetcher.mock.calls.some(call => call[0].endsWith('/stop'))).toBe(true)
 })
+
+it('reuses only an exact history version, paginates, and still refreshes live permissions', async () => {
+  vi.useFakeTimers()
+  const memories = Array.from({ length: 41 }, (_, i) => ({ id: 'm'+i, statement: '说明〈'+i+'〉', state: 'active' }))
+  const first = { ...base(), memories, viewVersion: 'one' }
+  const { memories: _m, tasks: _t, ...live } = first
+  const received: (string | null)[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    received.push(new Headers(init.headers).get('x-spirit-view'))
+    switch (received.length) {
+      case 1: return response(first)
+      case 2: return response({ ...live, unchanged: true, permissions: { ...live.permissions, mode: 'full' } })
+      case 3: return response({ ...live, unchanged: true, viewVersion: 'other' })
+      default: return response({ ...base(), viewVersion: 'two' })
+    }
+  }))
+  const view = await mount()
+  await act(async () => { view.tab('记忆').click() })
+  expect(view.node.textContent).not.toContain('说明〈40〉')
+  await view.click('查看更多当前记忆（余 1 条）')
+  expect(view.node.textContent).toContain('说明〈40〉')
+  const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  await poll()
+  expect(view.node.textContent).toContain('说明〈40〉')
+  await act(async () => { view.tab('活动').click() })
+  expect(view.node.querySelector('.spirit-permission-status')?.textContent).toBe('完全访问 · 已生效')
+  await poll()
+  expect(view.node.textContent).toContain('面板状态不完整')
+  await poll()
+  expect(received).toEqual([null, 'one', 'one', 'one'])
+  await act(async () => { view.tab('记忆').click() })
+  expect(view.node.textContent).not.toContain('说明〈40〉')
+})

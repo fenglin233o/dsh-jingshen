@@ -38,7 +38,7 @@ export const MAIN_REPLY_METHOD = `本人消息和自主唤醒都给你机会考�
 普通正文会独立复核后才交付。也可用 jingshen_reply 明确选择：speak 交付一条完整消息，continue 交付此刻这条完整消息后再独立考虑是否有新事情值得行动或另行发言，wait 留待具体输入，silent 安静结束。wait 和 silent 只给可公开的理由。jingshen_say 也可以明确交付此刻的一条独立消息；一次生成只选择一种方式送达一条。每次新的判断可以结束、行动或决定另发一条，不必报出计划发送的条数，也不必重述已交付的内容。`
 const MAIN_REVIEW_METHOD = `在主会话把 publicDraft 作为一条完整消息审视。lastDelivery 是本轮已实际交付的上一条消息；previousWithholding 是先前选择等待或沉默的决定。考虑当前材料是否足以改变先前决定，无需发言时可安静结束。如果确实还有需要独立判断的新事情，可在 publish 或 revise 时选择 reconsider=true，交付后才开启新判断。不要预写或拆出后续消息。每次新判断也可以安静结束或行动。`
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap { 'spirit-mediation': true }
   interface MessageSourceMap {
     'spirit-mediation': { kind: 'spirit-mediation'; turn: number } & ContextFormed
@@ -132,7 +132,7 @@ function replayForSelection(finish: Extract<StreamChunk, { type: 'finish' }>, ol
   return { response: replay.response, blocks }
 }
 
-/** rc.5 routes each admitted native attempt through this mediator before delivering any text. */
+/** 0.4.0-rc.1 routes each admitted native attempt through this mediator before delivering any text. */
 export class Mediation {
   private readonly steps = new Map<string, Step>()
 

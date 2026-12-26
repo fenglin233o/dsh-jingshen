@@ -71,7 +71,7 @@ const compare = (question: Inquiry, text: string): Observation => {
 const criterion = (q: Inquiry, signature: string) => hash(['literal-lines-v1', signature, q.argument, q.shows, q.counters])
 
 export class Practices {
-  // rc.5 emits tools/result with the same frozen object it returns to the caller.
+  // 0.4.0-rc.1 emits tools/result with the same frozen object it returns to the caller.
   private readonly observations = new WeakMap<ToolExecutionResult, Material>()
   constructor(readonly book: ExperienceBook, private readonly currentIntent: (basis: IntentBasis) => boolean,
     private readonly changes: Pick<SelfChangeBook, 'read'>) {}
@@ -185,7 +185,7 @@ export class Practices {
   }
 
   /** Only the callable shape enters ordinary turns. Re-read current bases even after compact, pause or restart. */
-  projection(get: NativeView, limit = 6, subject = '') {
+  plan(get: NativeView, limit = 6) {
     const procedures = [], pinned = new Set<string>()
     for (const p of this.active('sequence')) {
       if (p.operation.kind !== 'sequence' || this.blocked(p, get)) continue
@@ -193,7 +193,12 @@ export class Practices {
       for (const id of p.recall) if (pinned.size < limit - 1) pinned.add(id)
       if (procedures.length >= 8) break
     }
-    return { procedures, memories: this.book.workingMemories(limit, [...pinned], subject) }
+    return { procedures, pinned: [...pinned] }
+  }
+
+  projection(get: NativeView, limit = 6, subject = '') {
+    const { procedures, pinned } = this.plan(get, limit)
+    return { procedures, memories: this.book.workingMemories(limit, pinned, subject) }
   }
 
   inspect(get: NativeView, offset: number, limit: number, id?: string) {

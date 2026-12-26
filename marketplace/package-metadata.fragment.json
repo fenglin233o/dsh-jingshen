@@ -1,5 +1,6 @@
 {
   "author": "fenglin",
+  "license": "SEE LICENSE IN LICENSE",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -21,6 +22,9 @@
     "./locale/zh.json": "./marketplace/locale/zh.json"
   },
   "files": [
-    "marketplace/locale"
+    "marketplace/locale",
+    "LICENSE",
+    "LICENSES",
+    "NOTICE"
   ]
 }

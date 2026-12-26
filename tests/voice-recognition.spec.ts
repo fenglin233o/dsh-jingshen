@@ -28,7 +28,7 @@ function create(f: ReturnType<typeof gptFixture> | ReturnType<typeof deepSeekFix
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
-test('rc.5 resolves the explicit ready DeepSeek cloud provider only and passes the final WAV to that registration', async () => {
+test('0.4.0-rc.1 resolves the explicit ready DeepSeek cloud provider only and passes the final WAV to that registration', async () => {
   const f = deepSeekFixture()
   const { svc, open, submit } = create(f)
   const fetch = vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('no direct http'))

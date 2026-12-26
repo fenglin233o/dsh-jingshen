@@ -1,4 +1,4 @@
-/** Real rc.5, native session, fish chat and review API. The controlled adapter
+/** Real 0.4.0-rc.1, native session, fish chat and review API. The controlled adapter
  * can read a named judgment from the incoming packet, and nothing about its history. */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'

@@ -1,6 +1,14 @@
 # 精神 · dsh-jingshen
 
-**精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。**0.5.1 适配 Harness 0.3.0-rc.5。** 使用 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。[下载安装包](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.1.tar.gz) · [更新说明](marketplace/release-notes.md) · [验收范围](docs/ACCEPTANCE.md)。已有实例请先读[双层升级与独立恢复](docs/EVOLUTION.md)。
+**精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。
+
+**[精神 0.5.2](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.2)** 精确适配 [Harness 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1)，宿主为预发布版。使用 Node.js 24.22.3 及以上的 24.x，或 26.13.1 及以上。[0.5.1](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 搭配 0.3.0-rc.5。两个版本分别安装，升级前先备份并在副本上演练。
+
+**建议暂勿部署到公网。** 本次核对的 Harness 0.4.0-rc.1 宿主安装环境有 26 项依赖安全告警，其中 11 项高危、15 项中危。旧宿主 0.3.0-rc.5 的对照环境也有 21 项告警。建议先在本机或受控网络使用，关注上游修复。 [实测范围与限制](docs/ACCEPTANCE-0.5.2.md)
+
+0.5.2 把历史记录和依赖它们的当前判断分开处理。SQLite 保留原始根据，TypeScript 追踪受变更影响的判断。历史查询和导出交由后台只读线程，Rust 编译的 WebAssembly 在文本里同时查找多个名称。名称命中只影响候选选择，判断能否沿用仍取决于依据与条件。[架构与取舍](docs/ARCHITECTURE-0.5.2.md) · [验收与限制](docs/ACCEPTANCE-0.5.2.md) · [更新说明](marketplace/release-notes.md) · [双层升级与恢复](docs/EVOLUTION.md)
+
+**仓库许可**　全仓有权许可的新增内容采用《精神非商业源码许可 1.0》，源码公开，非 OSI 开源。个人和组织均可免费用于真正非商业活动，包括学校的非商业教学科研和公益组织的无偿服务。禁止商用，包括以非营利名义经营或收费交付。禁止 Claude 运行精神或读取、修改受保护代码，也不得用这些代码训练 Claude。历史 MIT 权利、上游和第三方许可保持不变。[中英文全文](LICENSE) · [适用范围与证据](docs/LICENSING.md) · [版权和第三方通知](NOTICE)
 
 **0.5.1 支持从另一台设备使用小肥鱼。** 本机按原命令启动即可。在已登录设备的「设置 → 远程连接」里管理登录链接、设备配对与退出。批准配对会给予新设备完整的本人权限。有域名和证书时，可直接启用 Harness 原生 HTTPS。现有 HTTPS 代理也可以继续使用，支持挂载路径前缀。[四种部署示例与安全边界](docs/DEPLOYMENT.md)
 
@@ -12,17 +20,17 @@
 
 设计取自《精神现象学》。模型、语言、工具和历史是起点，插件在具体经验里形成并修订判断。空闲给它重新考虑的机会，它可以发起一件事，也可以安静一会儿。[设计依据](docs/PHENOMENOLOGY.md)
 
-在 0.5 中，一次查资料的经历可以改变下次调用工具的顺序、带入哪些依据，或改变一次源码改造需要通过的检查。可以在面板撤回这些做法。模型仍根据眼前对象选择是否使用，每个实际动作都由宿主按当前权限处理。[经验怎样生效](docs/FORMATION.md) · [实际验收](docs/ACCEPTANCE.md) · [0.4.6 档案](docs/verification-0.4.6.json)
+在 0.5 中，一次查资料的经历可以改变下次调用工具的顺序、带入哪些依据，或改变一次源码改造需要通过的检查。可以在面板撤回这些做法。模型仍根据眼前对象选择是否使用，每个实际动作都由宿主按当前权限处理。[经验怎样生效](docs/FORMATION.md) · [0.5.1 验收](docs/ACCEPTANCE.md) · [0.4.6 档案](docs/verification-0.4.6.json)
 
 ![打开小肥鱼后的精神通讯窗](media/screenshots/main.png)
 
 ## 安装与启动
 
-Harness 中配置模型账户；安装包不包含任何模型密钥。
+从 [GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.2) 核对下载地址与 SHA-256，或下载 [v0.5.2 源码归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.2.tar.gz)。归档已包含构建产物。本次未发布 npm。请在 Harness 中配置可用的非 Claude 模型，安装包不含模型密钥。旧环境请查 [0.5.1 安装说明](https://github.com/fenglin233o/dsh-jingshen/blob/v0.5.1/README.md)。
 
 ```sh
 # 以下仅用于独立新环境
-npm install --prefix "$PWD/test-host" --save-exact @deepseek-ai/dsh@0.3.0-rc.5
+npm install --prefix "$PWD/test-host" --save-exact @deepseek-ai/dsh@0.4.0-rc.1
 export PATH="$PWD/test-host/node_modules/.bin:$PATH"
 export DSH_HOME="$PWD/test-home"
 export JINGSHEN_STATE_DIR="$PWD/test-state"
@@ -33,9 +41,9 @@ dsh --profile jingshen --from-default-profile web --dump-config
 
 `--from-default-profile` 会重建 profile，已有配置升级时不要使用。
 
-### 建议：使用独立源码目录
+### 使用独立源码目录
 
-另开一个与 test-host、test-home、test-state 平级的 0.5.1 源码目录，在同一终端进入该目录构建并安装到自己的 profile。以下命令在该目录运行。
+把 v0.5.2 归档解压到与 test-host、test-home、test-state 平级的独立目录。在同一终端进入解压后的源码目录，构建并安装到自己的 profile。
 
 ```sh
 npm ci
@@ -43,7 +51,9 @@ npm run build
 dsh plugin --profile jingshen add "link:$PWD"
 ```
 
-这种方式让它改造的是你单独放置的源码与构建产物。启动独立监督进程：
+日常构建会校验随附的 Wasm，无需安装 Rust。改动 `kernel/names.rs` 时，须用 Rust 1.101.0 和 `wasm32-unknown-unknown` 目标执行 `npm run build:kernel` 后重新构建。用 `npm run check:kernel` 可以独立重编并核对产物。
+
+独立目录便于改造源码和保存检查点。用以下命令启动监督进程。
 
 ```sh
 node scripts/run.mjs --state-dir "$JINGSHEN_STATE_DIR" -- dsh --profile jingshen --no-open
@@ -55,22 +65,22 @@ node scripts/run.mjs --state-dir "$JINGSHEN_STATE_DIR" -- dsh --profile jingshen
 
 ### 安装已构建的包
 
-已完成上面的源码安装时可略过这一步。下载[预构建归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.1.tar.gz)，也可以在 [GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 选择 Source code (tar.gz)。归档包含构建好的服务端和浏览器端，核对[校验清单](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.1/SHA256SUMS)后可直接安装。
+已完成源码安装时跳过这一步。直接使用 GitHub 下载的 `dsh-jingshen-0.5.2.tar.gz`，把下方路径换成实际文件路径。也可解压后在项目根目录执行 `npm pack --ignore-scripts` 生成标准包，再把安装路径换成生成的 `dsh-jingshen-0.5.2.tgz`。请先核实来源、版本和[包内许可及摘要](marketplace/RELEASE-VALIDATION.md)。
 
 ```sh
-dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.1.tar.gz
+dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.2.tar.gz
 dsh --profile jingshen --no-open
 ```
-
-如果使用标准安装包，把文件名换成 `dsh-jingshen-0.5.1.tgz`。解开上面的 v0.5.1 归档后，进入其中的项目目录执行 `npm pack --ignore-scripts` 即可得到标准包。复核使用 npm 12.2.3。GitHub 自动生成的归档可能重新压缩，可按[版本提交与入口摘要](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.1/verification-0.5.1.json)复核。
 
 此方式可直接使用会话、主动意向、工具、记忆与改动功能。没有独立启动器时，需要进程重启的激活会明确返回 `restart-required`。插件内修改可以通过原生 Plugin Manager 触发重新加载；是否成功以宿主回执为准。需要长期修改源码时，建议使用上面的独立目录安装方式，避免修改包管理器的缓存副本。
 
 ### 从已有实例升级
 
-保留旧的宿主、插件、完整 `DSH_HOME` 和 `stateDir`，准备官方旧基线和新版本副本。在同一机器的独立目录[演练升级](docs/EVOLUTION.md)，检查新旧入口、个人改造、模型配置、会话和已撤回事项。需要重建的功能和未决冲突会阻止自动切换。不要直接覆盖安装目录或在旧 profile 上重新创建默认配置。
+例如从 0.5.1 升级，请留存 [0.5.1 归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.1.tar.gz)和[对应校验清单](https://github.com/fenglin233o/dsh-jingshen/blob/e7ec767f4117cd4af0d1bf523e69db7aebf82879/release/0.5.1/SHA256SUMS)。保留旧的宿主、插件、完整 `DSH_HOME` 和 `stateDir`，准备官方旧基线和新版本副本。在同一机器的独立目录[演练升级](docs/EVOLUTION.md)，检查新旧入口、个人改造、模型配置、会话和已撤回事项。需要重建的功能和未决冲突会阻止自动切换。不要直接覆盖安装目录或在旧 profile 上重新创建默认配置。
 
 ## 使用
+
+精神 0.5.2 不支持 Claude。若模型设置中显示“精神不支持 Claude 模型”，请更换模型。插件只能根据可见的模型标识判断，无法识别所有经别名或网关隐藏的实际后端。请同时核实代理、子代理和外部代码工具的实际接收方。
 
 点击画幅上的小肥鱼，从右上角选择主会话模型，再在底部输入框发送消息。缩小窗口后，工作可以继续，新到达的发言计入未读。右上角的管理按钮打开事务、权限、暂停、恢复和记录。点右上角电话进入通话，小肥鱼在中央放大。摄像头与屏幕共享从通话里的视觉按钮开启。仅在模型支持图像且你授权时才会向当前模型服务发送采样帧。宿主可保留图像附件，外部服务可能收费。开麦后会显示“等你开口”，检测到持续人声才显示“正在聆听”。说完稍停，可以看到“刚听到”的转写；环境嘈杂时，可以在语音选项调高开口阈值。
 
@@ -118,7 +128,7 @@ dsh --profile jingshen --no-open
 
 ### 团队与子代理
 
-需要委派时，精神可以使用宿主的 `subagent` 从新上下文开始工作，或用 `subagent_fork` 带上已完成的轮次。子代理的消息和结果保留实际发送者。收到结果的精神会话可以采用、质疑、修订或搁置其中的判断。根会话启用官方“智能体团队”后，同一棵树还可共享任务板。成员共用检出目录，跨成员并行改动同一文件时要协调。根的团队开关、团队任务的认领、精神的持续意向分别由各自的状态管理。[rc.5 团队说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.5/packages/team/agent-team/README.zh.md)
+需要委派时，精神可以使用宿主的 `subagent` 从新上下文开始工作，或用 `subagent_fork` 带上已完成的轮次。子代理的消息和结果保留实际发送者。收到结果的精神会话可以采用、质疑、修订或搁置其中的判断。根会话启用官方“智能体团队”后，同一棵树还可共享任务板。成员共用检出目录，跨成员并行改动同一文件时要协调。根的团队开关、团队任务的认领、精神的持续意向分别由各自的状态管理。[0.4.0-rc.1 团队说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/team/agent-team/README.zh.md)
 
 持续活动需要已配置的模型、运行中的 Harness 和相应调用资源。记忆、技能、工具和实现可以学习与修改；这不等于直接训练所用 API 模型的权重。
 
@@ -153,7 +163,8 @@ node /状态目录/self-changes/改动ID/recover.mjs /状态目录 改动ID --ro
 ```sh
 npm ci
 npm run check
-npm pack
+npm run check:licenses
+npm pack --ignore-scripts
 ```
 
-具体验证结果与尚未验证的部分见 [实现与验证记录](docs/IMPLEMENTATION.md)。这是个人用途的独立改造，采用 MIT 许可证；来源见 [NOTICE](NOTICE)。
+本版的验证范围见[0.5.2 验收记录](docs/ACCEPTANCE-0.5.2.md)。历史记录可查[0.5.1 实现与验证](docs/IMPLEMENTATION.md)。分发前须核对[仓库许可和独立权利](docs/LICENSING.md)。

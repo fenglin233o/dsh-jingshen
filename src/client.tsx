@@ -1,5 +1,6 @@
+import { isClaude, modelNotice } from './model-policy.ts'
 import { spiritFetch } from './web-client.ts'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -30,6 +31,7 @@ type Snapshot = ReturnType<PersonalService['snapshot']>
 type State = Pick<Snapshot, 'tasks' | 'memories' | 'health' | 'busy'> & {
   mainId: string
   permissions?: { mode: PermissionMode; status: 'applied' | 'pending' | 'error'; detail?: string; scope?: string; nativePreset?: string; revision?: number }
+  viewVersion?: string
   autonomy?: { state: 'running' | 'paused' | 'stopped'; reason?: string; recoverable?: boolean }
   sessions?: SessionView[]
   intentions?: IntentionView[]
@@ -86,7 +88,7 @@ function SessionArrow() {
   </svg>
 }
 
-async function request<T>(path: string, data?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(path: string, data?: unknown, signal?: AbortSignal, viewVersion?: string): Promise<T> {
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
@@ -95,6 +97,7 @@ async function request<T>(path: string, data?: unknown, signal?: AbortSignal): P
   try {
     const response = await spiritFetch(`/personal-spirit/api/${path}`, {
       method: data === undefined ? 'GET' : 'POST', signal: controller.signal,
+      ...(viewVersion ? { headers: { 'x-spirit-view': viewVersion } } : {}),
       ...(data === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }),
     })
     let result: unknown
@@ -108,14 +111,14 @@ async function request<T>(path: string, data?: unknown, signal?: AbortSignal): P
 }
 
 /** Refuse an incompatible response instead of rendering a blank panel or claiming a permission mode. */
-function readState(value: unknown): State {
+function readState(value: unknown, base?: State): State {
   if (!isRecord(value) || typeof value.mainId !== 'string' || !value.mainId || !Array.isArray(value.tasks)
     || !Array.isArray(value.memories) || !isRecord(value.health) || typeof value.busy !== 'number') {
     throw new Error('面板状态不完整，请刷新或检查精神服务。')
   }
-  if (value.tasks.some(item => !isRecord(item) || typeof item.id !== 'string' || typeof item.title !== 'string'
+  if (value.tasks !== base?.tasks && value.tasks.some(item => !isRecord(item) || typeof item.id !== 'string' || typeof item.title !== 'string'
     || typeof item.sessionId !== 'string' || !Array.isArray(item.assignments))
-    || value.memories.some(item => !isRecord(item) || typeof item.id !== 'string' || typeof item.statement !== 'string' || typeof item.state !== 'string'
+    || value.memories !== base?.memories && value.memories.some(item => !isRecord(item) || typeof item.id !== 'string' || typeof item.statement !== 'string' || typeof item.state !== 'string'
       || item.meaning !== undefined && !hasMeaning(item.meaning)
       || item.history !== undefined && (!Array.isArray(item.history) || item.history.some(event => !isRecord(event) || typeof event.action !== 'string'
         || typeof event.at !== 'string' || event.reason !== undefined && typeof event.reason !== 'string')))) {
@@ -292,23 +295,30 @@ function MemoryRecord({ memory, related, byId, follow, busy, decide, open, showT
 function Memories({ state, ...controls }: MemoryControls & { state: State }) {
   const [query, setQuery] = useState(''), [selected, setSelected] = useState<string>()
   const heading = useRef<HTMLHeadingElement>(null)
-  const byId = new Map(state.memories.filter(m => m.state !== 'forgotten').map(m => [m.id, m]))
-  const citedBy = new Map<string, string[]>()
-  for (const memory of byId.values()) for (const id of memory.meaning?.basis ?? []) {
-    const ids = citedBy.get(id) ?? []
-    ids.push(memory.id)
-    citedBy.set(id, ids)
-  }
+  const { byId, citedBy } = useMemo(() => {
+    const byId = new Map(state.memories.filter(m => m.state !== 'forgotten').map(m => [m.id, m]))
+    const citedBy = new Map<string, string[]>()
+    for (const memory of byId.values()) for (const id of memory.meaning?.basis ?? []) {
+      const ids = citedBy.get(id) ?? []
+      ids.push(memory.id)
+      citedBy.set(id, ids)
+    }
+    return { byId, citedBy }
+  }, [state.memories])
+  const [visible, setVisible] = useState(40)
   const focus = selected && byId.get(selected)
   const follow = (id?: string) => { setSelected(id); heading.current?.focus() }
   const needle = query.trim().toLowerCase()
-  const records = focus ? [focus] : Array.from(byId.values()).filter(memory => !needle ||
-    [memory.meaning?.name, memory.statement, memory.id, memory.limits, memory.provenance?.reason,
-      ...memory.meaning?.cases.map(item => item.condition) ?? []].some(value => value?.toLowerCase().includes(needle)))
+  const { current, history } = useMemo(() => {
+    const records = Array.from(byId.values()).filter(memory => !needle ||
+      [memory.meaning?.name, memory.statement, memory.id, memory.limits, memory.provenance?.reason,
+        ...memory.meaning?.cases.map(item => item.condition) ?? []].some(value => value?.toLowerCase().includes(needle)))
+    return { current: records.filter(m => currentMemory(m) || m.state === 'proposed'),
+      history: records.filter(m => !currentMemory(m) && m.state !== 'proposed') }
+  }, [byId, needle])
+  const taskIds = useMemo(() => new Set(state.tasks.map(task => task.id)), [state.tasks])
   const card = (memory: Memory) => <MemoryRecord {...controls} key={memory.id} memory={memory} related={citedBy.get(memory.id) ?? []}
-    hasTask={!!memory.ticketId && state.tasks.some(item => item.id === memory.ticketId)} byId={byId} follow={follow} />
-  const current = records.filter(m => currentMemory(m) || m.state === 'proposed')
-  const history = records.filter(m => !currentMemory(m) && m.state !== 'proposed')
+    hasTask={!!memory.ticketId && taskIds.has(memory.ticketId)} byId={byId} follow={follow} />
   return <section className="spirit-section">
     <h2 ref={heading} tabIndex={-1}>留下的记忆</h2>
     <p className="spirit-muted">接纳只确认这条记录。模型和外部材料都不能授予操作权限。撤回后停止采用，历史仍可查看。</p>
@@ -316,11 +326,13 @@ function Memories({ state, ...controls }: MemoryControls & { state: State }) {
       <button onClick={() => follow()}>返回记忆列表</button>{card(focus)}
     </> : <>
       <input className="spirit-memory-search" type="search" aria-label="搜索记忆" placeholder="按名称、内容、条件或编号查找"
-        value={query} onChange={event => setQuery(event.target.value)} />
-      {!records.length && <p className="spirit-empty-inline">没有匹配的记忆。</p>}
-      {current.map(card)}
+        value={query} onChange={event => { setQuery(event.target.value); setVisible(40) }} />
+      {!current.length && !history.length && <p className="spirit-empty-inline">没有匹配的记忆。</p>}
+      {current.slice(0, visible).map(card)}
+      {current.length > visible && <button onClick={() => setVisible(value => value + 40)}>查看更多当前记忆（余 {current.length - visible} 条）</button>}
       {!!history.length && <details key={needle ? 'search' : 'all'} open={needle ? true : undefined}>
-        <summary>已修订或撤回的记录（{history.length}）</summary>{history.map(card)}
+        <summary>已修订或撤回的记录（{history.length}）</summary>{history.slice(0, visible).map(card)}
+        {history.length > visible && <button onClick={() => setVisible(value => value + 40)}>查看更多历史（余 {history.length - visible} 条）</button>}
       </details>}
     </>}
   </section>
@@ -333,12 +345,18 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
   const [permissionDraft, setPermissionDraft] = useState<PermissionMode>(), [updatedAt, setUpdatedAt] = useState<string>()
   const live = useRef(false), sequence = useRef(0), acting = useRef(false), fetching = useRef(false), life = useRef<AbortController>(undefined)
   const panelId = useId()
+  const previous = useRef<State | undefined>(undefined)
   const refresh = useCallback(async () => {
     const id = ++sequence.current
     fetching.current = true
     try {
-      const next = readState(await request<unknown>('state', undefined, life.current?.signal))
-      if (live.current && id === sequence.current) { setState(next); setReadError(''); setUpdatedAt(new Date().toISOString()) }
+      const base = previous.current
+      const data = await request<unknown>('state', undefined, life.current?.signal, base?.viewVersion)
+      // A delta is valid only against the exact response this request named.
+      // Keep this cache in the mounted panel, never in browser storage.
+      const next = readState(isRecord(data) && data.unchanged === true && base?.viewVersion && data.viewVersion === base.viewVersion
+        ? { ...data, memories: base.memories, tasks: base.tasks } : data, base)
+      if (live.current && id === sequence.current) { previous.current = next; setState(next); setReadError(''); setUpdatedAt(new Date().toISOString()) }
       return next
     } catch (error) {
       if (live.current && id === sequence.current) setReadError(message(error))
@@ -401,8 +419,9 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
   const healthErrors = Object.entries(state?.health ?? {}).filter(([, value]) => value?.state === 'error')
   const decisions = state?.intentions?.filter(item => item.question) ?? []
   const shownSessions = embedded ? state?.sessions?.filter(item => item.id !== state.mainId) : state?.sessions
+  const usableCount = useMemo(() => state?.memories.filter(usableMemory).length, [state?.memories])
   const count: Partial<Record<Tab, number>> = state ? { sessions: shownSessions?.length, tasks: state.tasks.length,
-    memory: state.memories.filter(usableMemory).length, changes: state.changes?.length } : {}
+    memory: usableCount, changes: state.changes?.length } : {}
 
   return <div className="spirit"><style>{css}</style><div className="spirit-content">
     <header className="spirit-header">{!embedded && <div><h1>精神</h1><p className="spirit-muted">会话、正在做的事，以及留下的经验。</p></div>}
@@ -557,6 +576,7 @@ function SpiritModels({ ctx }: { ctx: ClientContext }) {
   return <form className="jingshen-model-form" onSubmit={event => { event.preventDefault(); void apply() }}>
     {error && <p role="alert">{error}</p>}
     {saved && <p role="status">{saved}</p>}
+    {isClaude(selection) && <p role="alert">{modelNotice}</p>}
     {!catalog ? <>
       {!error && <p role="status">正在读取 Harness 的模型目录…</p>}
       {error && <button type="button" onClick={() => setReload(value => value + 1)}>重新读取模型</button>}
@@ -572,7 +592,8 @@ function SpiritModels({ ctx }: { ctx: ClientContext }) {
           }}>
           {selection && !option && <option value={modelKey(selection.provider, selection.model)} disabled>{selection.model}（当前不可用）</option>}
           {catalog.groups.map(group => <optgroup key={group.id} label={group.name}>{group.models.map(model =>
-            <option key={model.id} value={modelKey(group.id, model.id)}>{model.name}</option>)}</optgroup>)}
+            <option key={model.id} value={modelKey(group.id, model.id)} disabled={isClaude({ provider: group.id, model: model.id })}>
+              {model.name}{isClaude({ provider: group.id, model: model.id }) ? '（精神不支持）' : ''}</option>)}</optgroup>)}
         </select>
       </label>
       {selection && !!option?.reasoning?.efforts.length && <label>推理等级
@@ -586,7 +607,7 @@ function SpiritModels({ ctx }: { ctx: ClientContext }) {
           {option.reasoning.efforts.map(effort => <option value={effort.id} key={effort.id}>{effort.name}</option>)}
         </select>
       </label>}
-      <button type="submit" disabled={saving || !draft || !option}>{saving ? '正在应用…' : '应用模型'}</button>
+      <button type="submit" disabled={saving || !draft || !option || isClaude(selection)}>{saving ? '正在应用…' : '应用模型'}</button>
     </>}
   </form>
 }
@@ -597,7 +618,7 @@ function cachedMainId(): string | undefined {
   try { return sessionStorage.getItem(privateIdentityStorage) ?? undefined } catch { return undefined }
 }
 
-type WorkspaceRows = { items: readonly { workspaceId: string; path: string; sessionIds: readonly string[] }[] }
+type WorkspaceRows = { items: readonly { workspaceId: string; sessionIds: readonly string[] }[] }
 type SpiritOverlayProps = PropsRuntime<'shell.overlay'> & {
   ctx: ClientContext
   useWorkspaces: SnapshotSelectorHook<WorkspaceRows>
@@ -617,7 +638,7 @@ function SpiritOverlay({ ctx, useWorkspaces }: SpiritOverlayProps) {
     })
     return () => { void fiber.dispose() }
   }, [ctx, mainId])
-  const credentials = ctx.get?.('remote.credentials') as {
+  const credentials = ctx.get?.('remote:credentials') as {
     set(ref: string, value: string): Promise<RemoteResult<void>>
   } | undefined
   const saveBreezeKey = async (value: string) => {
@@ -631,14 +652,13 @@ function SpiritOverlay({ ctx, useWorkspaces }: SpiritOverlayProps) {
   const [openSignal, setOpenSignal] = useState(0)
   const workspaces: WorkspaceRows['items'] = useWorkspaces((snapshot: WorkspaceRows) => snapshot.items)
   const subscribeSessions = useCallback((listener: () => void) => ctx.sessions.list.subscribe(listener), [ctx])
-  const mainPath = useCallback(() => mainId ? ctx.sessions.list.getSnapshot().byId[mainId as SessionId]?.cwd as string | undefined : undefined,
-    [ctx, mainId])
-  const privatePath = useSyncExternalStore(subscribeSessions, mainPath, mainPath)
   const hasUngrouped = useCallback(() => ctx.sessions.list.getSnapshot().ids.some((id: SessionId) =>
     id !== mainId && !workspaces.some(workspace => workspace.sessionIds.includes(id))), [ctx, mainId, workspaces])
   const showUngrouped = useSyncExternalStore(subscribeSessions, hasUngrouped, hasUngrouped)
-  const hiddenWorkspaces = privatePath ? workspaces.filter(item =>
-    item.path === privatePath && item.sessionIds.every(sessionId => sessionId === mainId)) : []
+  // In rc.1 several projects can share a directory. An empty project is
+  // never evidence of private ownership, even if its primary path matches.
+  const hiddenWorkspaces = workspaces.filter(item =>
+    item.sessionIds.length === 1 && item.sessionIds[0] === mainId)
 
   useLayoutEffect(() => {
     if (!mainId) return
@@ -674,7 +694,7 @@ function SpiritOverlay({ ctx, useWorkspaces }: SpiritOverlayProps) {
     if (!list.byId[target]) throw new Error('未在 Harness 中找到这个会话，请刷新后重试。')
     ctx.uiWorkspace.openSession(target)
   }
-  // RC.5 exports a public overlay/nav seat but no filtered Workspace-tree
+  // 0.4.0-rc.1 exports a public overlay/nav seat but no filtered Workspace-tree
   // adapter. These exact native row keys also cover search and flat rows.
   const hidden = mainId && [
     `[data-row-key="${CSS.escape(`session:${mainId}`)}"]`,
@@ -694,7 +714,7 @@ function SpiritOverlay({ ctx, useWorkspaces }: SpiritOverlayProps) {
   </>
 }
 
-export const inject = ['slots', 'sessions', 'layout', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'remote', 'remote.session', 'remote.models']
+export const inject = ['slots', 'sessions', 'layout', 'uiWorkspace', 'uiSession', 'uiSession:sessionStatus', 'remote', 'remote:session', 'remote:models']
 export function apply(ctx: ClientContext): void {
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: privateMainPanel }, () => null))
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'dsh-jingshen' },

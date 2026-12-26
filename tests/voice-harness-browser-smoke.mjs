@@ -1,4 +1,4 @@
-// Chromium + rc.5 real Web, real pi-ai, DeepSeek STT service and cloud provider, simulated cloud responses.
+// Chromium + 0.4.0-rc.1 real Web, real pi-ai, DeepSeek STT service and cloud provider, simulated cloud responses.
 // node tests/voice-harness-browser-smoke.mjs RUNTIME PLAYWRIGHT FRESH_SCRATCH [RELEASE.tgz]
 import assert from 'node:assert/strict'
 import { deployment } from './fixtures/deployment.mjs'
@@ -25,7 +25,7 @@ const sampleRate = 24_000
 const { chromium } = createRequire(import.meta.url)(resolve(playwright))
 const binary = join(runtime, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
 const runtimeVersion = JSON.parse(readFileSync(join(dirname(binary), '../package.json'))).version
-assert.equal(runtimeVersion, '0.3.0-rc.5')
+assert.equal(runtimeVersion, '0.4.0-rc.1')
 assert(!existsSync(scratch), 'Use a fresh evidence directory')
 assert(['lib/client.js', 'lib/index.js'].every(entry => existsSync(join(source, entry))), 'Build Spirit first')
 
@@ -34,7 +34,7 @@ const mode = process.env.SPIRIT_DEPLOYMENT
 const home = join(scratch, 'home'), profileName = 'spirit-browser-media'
 const address = join(scratch, 'address.json'), token = randomBytes(32).toString('hex')
 mkdirSync(state, { recursive: true }); mkdirSync(join(snapshot, 'node_modules'), { recursive: true })
-for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'src', 'upstream', 'scripts', 'media', 'marketplace/locale']) {
+for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'src', 'kernel', 'upstream', 'scripts', 'media', 'marketplace/locale']) {
   cpSync(join(source, entry), join(snapshot, entry), { recursive: true })
 }
 cpSync(join(project, 'tests'), join(snapshot, 'tests'), { recursive: true })
@@ -177,7 +177,7 @@ async function runMedia(uri) {
   assert.equal(availability?.input?.kind, 'native-audio', JSON.stringify(availability))
   assert.equal(availability.output.provider, 'breezeblue')
   assert(!readWire().some(item => ['astra-pcm','deepseek-asr','breeze'].includes(item.kind)))
-  if (archive) for (const path of ['lib/index.js','lib/client.js','package.json']) {
+  if (archive) for (const path of ['lib/index.js','lib/client.js','lib/history-worker.js','kernel/names.wasm','package.json']) {
     assert.equal(digest(join(profile,'node_modules','dsh-jingshen',path)),digest(join(snapshot,path)))
   }
   browser ??= await chromium.launch({ executablePath: process.env.SPIRIT_VOICE_SMOKE_CHROMIUM ?? '/usr/bin/chromium',

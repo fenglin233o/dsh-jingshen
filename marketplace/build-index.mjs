@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { parseMarketIndex, marketInstallTarget } from '@deepseek-ai/dsh-plugin-market-index';
+import { checkLicenses, licenseFiles } from '../scripts/check-licenses.mjs';
 import { packageFile, jsonFile, registry, requireValue, publishedJson, publishedBytes, githubRepository, directoryPath, manifestMatches, localizedDisplay, entryFor, indexFor, writeJson } from './lib.mjs';
 
 try {
@@ -15,6 +16,7 @@ try {
   requireValue(values.source === 'npm' || values.source === 'git', 'Use --source npm or --source git. Format 1 has no tarball source.');
   requireValue(values.output, 'Provide --output PATH for the index.');
   const local = await jsonFile(packageFile('package.json'));
+  const license = checkLicenses({ forPublication: true });
   requireValue(local.name !== 'dsh-spirit', 'The name dsh-spirit is occupied by another public plugin. Resolve the package identity before producing a public index.');
   let manifest, source, publishedAt, readPublished, evidence;
   if (values.source === 'npm') {
@@ -23,6 +25,7 @@ try {
     manifest = packument.versions?.[local.version];
     requireValue(manifest, `${local.name}@${local.version} is not published on public npm.`);
     manifestMatches(local, manifest);
+    requireValue(manifest.license === license.manifest, 'Published registry license differs.');
     const archive = await readFile(values.tarball);
     const integrity = manifest.dist?.integrity;
     requireValue(typeof integrity === 'string', 'Published npm version does not supply an integrity hash.');
@@ -61,7 +64,9 @@ try {
   const seconds = Date.parse(publishedAt) / 1000;
   requireValue(Number.isFinite(seconds) && seconds >= 0, 'The public source did not supply a valid publication/commit time.');
   const patches = Array.isArray(manifest.dsh.bundle.patch) ? manifest.dsh.bundle.patch : [manifest.dsh.bundle.patch];
-  const requiredFiles = ['lib/index.js', 'lib/client.js', 'README.md', 'LICENSE', 'NOTICE', ...patches];
+  requireValue(manifest.license === license.manifest, 'Published package license differs.');
+  const requiredFiles = ['lib/index.js', 'lib/client.js', 'lib/history-worker.js', 'README.md', 'kernel/names.rs', 'kernel/names.wasm',
+    'kernel/build.json', 'marketplace/locale/zh.json', 'marketplace/locale/en.json', ...licenseFiles, ...patches];
   for (const file of requiredFiles) {
     const published = await readPublished(file.replace(/^\.\//, ''));
     const localBytes = await readFile(packageFile(file));

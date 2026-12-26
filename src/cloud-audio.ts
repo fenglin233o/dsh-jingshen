@@ -53,7 +53,7 @@ async function readReply(response: Response) {
   return JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown
 }
 
-// rc.5 only admits text and image in an Agent message. Use a separate exact-model Responses
+// 0.4.0-rc.1 only admits text and image in an Agent message. Use a separate exact-model Responses
 // request with no tools/history, and keep the model's observations out of the owner transcript.
 async function astraHearing(route: MediaRoute, audio: Uint8Array, init: RequestInit) {
   const pcm = Buffer.from(audio.subarray(44)).toString('base64')
@@ -118,7 +118,7 @@ export async function selectInput(ctx: Context, route: MediaRoute, guard: () => 
     return {
       info: { name: 'DeepSeek 云端转写（账号优先，其次 API Key）', kind: 'deepseek-asr', provider, model, location },
       async watch(signal) {
-        // rc.5 changes selection and readiness even with no model/credential event.
+        // 0.4.0-rc.1 changes selection and readiness even with no model/credential event.
         for await (const _snapshot of inspect().follow(signal)) {
           if (signal.aborted || inspect().resolve(spec).provider !== pinned.provider) return
         }

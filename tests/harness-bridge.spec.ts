@@ -53,8 +53,12 @@ function fixture(options: HarnessBridgeOptions = {}) {
     [Symbol.asyncDispose]: async () => { calls.close(id) },
   }))
   const list = vi.fn(async () => ({ items: Array.from(agents.keys(), sessionId => ({ sessionId, agentAvailable: true, running: false, blank: true, updatedAt: 1 })) }))
-  const page = vi.fn<HarnessBridgeContext['sessionController']['page']>(async () => ({ cursor: 7, records: [{ type: 'event', event: { type: 'user/message', seq: 7, time: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'original text' }] } } }], hasMore: true }))
-  const search = vi.fn(async () => ({ items: [{ sessionId: 'a', snippet: 'query result' }], hasMore: true }))
+  const page = vi.fn<HarnessBridgeContext['sessionController']['events']>(async () => ({ cursor: 7, records: [{ type: 'event', event: { type: 'user/message', seq: 7, time: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'original text' }] } } }], hasMore: true }))
+  const search = vi.fn(async function* () {
+    yield { type: 'matches', items: [{ sessionId: 'a', field: 'prompt', snippet: 'query result' }] }
+    yield { type: 'matches', items: [{ sessionId: 'private', field: 'thinking', snippet: 'internal' }] }
+    yield { type: 'done', hasMore: true, complete: false, available: true }
+  })
   const catalog = { default: { provider: 'test', model: 'base' }, routableProviders: ['test'], groups: [{ id: 'test', name: 'Test', models: [{ id: 'base', name: 'Base', reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'high' } }] }], failures: [{ id: 'offline', name: 'Offline', message: 'unavailable' }] }
   const resolveCallConfig = vi.fn(async (value: ModelSelection) => ({ ...value, reasoningEffort: value.reasoningEffort ?? 'high' }))
   const permissionResolve = vi.fn((name: string) => {
@@ -66,7 +70,7 @@ function fixture(options: HarnessBridgeOptions = {}) {
   const rename = vi.fn(async (input: { sessionId: string; title: string }) => ({ title: input.title, seq: 0 }))
   const workspaceCreate = vi.fn(async (path: string, title = 'Workspace') => {
     const sessionIds: string[] = []
-    const workspace = { id: `workspace-${workspaces.size}`, path, title, sessionIds,
+    const workspace = { id: `workspace-${workspaces.size}`, defaultEnvironmentId: path, title, sessionIds,
       attachSession: vi.fn(async (id: string) => { if (!sessionIds.includes(id)) sessionIds.push(id) }) } as unknown as Workspace
     workspaces.set(path, workspace)
     return workspace
@@ -74,10 +78,12 @@ function fixture(options: HarnessBridgeOptions = {}) {
   const workspaceResolve = vi.fn(async (path: string) => workspaces.get(path))
   const ctx = {
     agents: { get: (id: string) => agents.get(id) },
-    sessionController: { resolveAgent, create, list, page, search, rename },
+    sessionController: { resolveAgent, create, list, events: page, searchStream: search, rename },
     modelController: { catalog: vi.fn(async () => catalog) },
     sessionPersistence: { flush, open },
-    workspaceRegistry: { create: workspaceCreate, resolveByPath: workspaceResolve },
+    workspaceRegistry: { create: workspaceCreate, resolveByPath: workspaceResolve,
+      resolveBySession: (id: never) => [...workspaces.values()].find(w => w.sessionIds.includes(id)), list: () => [...workspaces.values()],
+      environments: { mainDirectory: (id: string) => id, require: () => ({ resources: [{}] }) } },
     permissionPresets: { resolve: permissionResolve, current: (session: { id: string }) => presets.get(session.id) ?? 'workspace-write', set: setPermission,
       catalog: () => ({ options: [{ value: 'workspace-write', name: 'Workspace write' }, { value: 'danger-full-access', name: 'Full access' }], defaultOptions: [], defaultPreset: 'workspace-write' }) },
     llm: { resolveCallConfig },
@@ -85,7 +91,7 @@ function fixture(options: HarnessBridgeOptions = {}) {
   return { bridge: new HarnessBridge(ctx, options), ctx, agents, logs, makeAgent, calls, resolveAgent, create, flush, open, list, page, search, catalog, resolveCallConfig, setPermission, rename, workspaces, workspaceCreate, workspaceResolve }
 }
 
-describe('Harness 0.3.0-rc.5 native Spirit bridge', () => {
+describe('Harness 0.4.0-rc.1 native Spirit bridge', () => {
   const record = (seq: number, type: string, data: SessionPage['records'][number]['event']['data']): SessionPage['records'][number] =>
     ({ type: 'event', event: { seq, type, time: 1, data } })
   const user = (id: string, kind = 'user', principal?: unknown) => ({ role: 'user', id, content: [{ type: 'text', text: 'Owner request' }],
@@ -145,7 +151,8 @@ describe('Harness 0.3.0-rc.5 native Spirit bridge', () => {
     expect(page).toMatchObject({ sessionId: 'session-1', hasMore: true, nextBeforeSeq: 7 })
     expect(page.records[0]!.event.data).toEqual({ source: { kind: 'user' }, content: [{ type: 'text', text: 'original text' }] })
     expect(f.page).toHaveBeenCalledWith({ address: { kind: 'session', sessionId: 'session-1' }, beforeSeq: 10, throughSeq: 20, maxMessages: 3 }, expect.any(AbortSignal))
-    expect(await f.bridge.search('query')).toMatchObject({ hasMore: true })
+    expect(await f.bridge.search('query')).toMatchObject({ hasMore: true, available: true, complete: false, items: [{ sessionId: 'a' }] })
+    expect(f.search).toHaveBeenCalledWith({ query: 'query', archived: 'include' }, expect.any(AbortSignal))
     expect(f.resolveAgent).not.toHaveBeenCalled()
     await expect(f.bridge.list({ limit: 201 })).rejects.toThrow('limit')
   })
@@ -250,6 +257,16 @@ describe('Harness 0.3.0-rc.5 native Spirit bridge', () => {
     expect(f.create).toHaveBeenCalledTimes(1)
     expect(f.workspaceCreate).toHaveBeenCalledWith('/tmp/workspace', 'New conversation')
     expect(f.workspaces.get('/tmp/workspace')?.sessionIds).toEqual(['replacement'])
+  })
+
+  it('rejects ambiguous directories before creating or modifying a session', async () => {
+    const f = fixture()
+    const workspace = await f.workspaceCreate('/tmp/workspace')
+    f.workspaces.set('second-workspace', { ...workspace, id: 'second' as never } as Workspace)
+    await expect(f.bridge.create({ cwd: '/tmp/workspace' })).rejects.toThrow('workspaceId')
+    await expect(f.bridge.create({ cwd: '/tmp/workspace', workspaceId: 'id' })).rejects.toThrow('mutually exclusive')
+    expect(f.create).not.toHaveBeenCalled()
+    expect(f.setPermission).not.toHaveBeenCalled()
   })
 
   it('repairs native Workspace membership without changing the actual session directory or existing workspace title', async () => {

@@ -1,20 +1,21 @@
-/** Native, session-local operations for DeepSeek Harness 0.3.0-rc.5. */
+/** Native, session-local operations for DeepSeek Harness 0.4.0-rc.1. */
+import { requireSupportedModel } from './model-policy.ts'
 import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection as AgentModelSelection } from '@deepseek-ai/dsh-agent'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller'
-import type { ModelSelection, SessionEventsPage, SessionSummary } from '@deepseek-ai/dsh-api-session-controller'
+import type { ModelSelection, SessionSearchItem, SessionEventsPage, SessionSummary } from '@deepseek-ai/dsh-api-session-controller'
 import { boundContextSummary, freezeMessage, MessageId, ReasoningEffortId, type ContextFormed, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { AgentCancelCause, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-agent-preset'
-import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
+import type { Workspace, WorkspaceId } from '@deepseek-ai/dsh-workspace'
 
 export type SpiritDeliveryMode = 'queue' | 'steer' | 'context'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Spirit supplies this message; the user-role envelope does not imply human authorship. */
     spirit: {
@@ -30,10 +31,10 @@ declare module '@deepseek-ai/dsh-llm' {
 /** A narrow view of the actual native services, also usable by focused fakes. */
 export interface HarnessBridgeContext {
   agents: Pick<Context['agents'], 'get'>
-  sessionController: Pick<Context['sessionController'], 'resolveAgent' | 'list' | 'page' | 'search' | 'create' | 'rename'>
+  sessionController: Pick<Context['sessionController'], 'resolveAgent' | 'list' | 'events' | 'searchStream' | 'create' | 'rename'>
   modelController: Pick<Context['modelController'], 'catalog'>
   sessionPersistence: Pick<Context['sessionPersistence'], 'flush' | 'open'>
-  workspaceRegistry: Pick<Context['workspaceRegistry'], 'resolveByPath' | 'create'>
+  workspaceRegistry: Pick<Context['workspaceRegistry'], 'resolveByPath' | 'resolveBySession' | 'list' | 'environments' | 'create'>
   permissionPresets: Pick<Context['permissionPresets'], 'catalog' | 'resolve' | 'current' | 'set'>
   llm: Pick<Context['llm'], 'resolveCallConfig'>
 }
@@ -151,7 +152,7 @@ export interface PresetContinuityContext {
 }
 
 /**
- * rc.5 Workspace navigation reuses blank Sessions through create(). Omission
+ * 0.4.0-rc.1 Workspace navigation reuses blank Sessions through create(). Omission
  * reapplies the deployment default. Preserve an eligible blank's recorded
  * preset (including a user's explicit Standard selection) during navigation.
  * Explicit selections and new Sessions go directly to the native controller.
@@ -248,7 +249,16 @@ export class HarnessBridge {
   async search(query: string, callerSignal?: AbortSignal) {
     const signal = this.signal(callerSignal)
     signal.throwIfAborted()
-    return this.ctx.sessionController.search({ query: nonempty(query, 'query') }, signal)
+    const items: SessionSearchItem[] = []
+    const frames = this.ctx.sessionController.searchStream({ query: nonempty(query, 'query'), archived: 'include' }, signal)
+    for await (const frame of frames) {
+      signal.throwIfAborted()
+      if (frame.type === 'done') return { items, hasMore: frame.hasMore, available: frame.available, complete: frame.complete, progress: frame.progress }
+      // Native full text search also indexes private reasoning. Preserve the public history boundary.
+      for (const item of frame.items) if (['title', 'prompt', 'response', 'tool-call', 'tool-result'].includes(item.field)) items.push(item)
+    }
+    signal.throwIfAborted()
+    throw new Error('宿主搜索提前结束，结果尚未确认')
   }
 
   /** Raw native events preserve message sources and exact content; no assistant/user text is synthesized. */
@@ -259,7 +269,7 @@ export class HarnessBridge {
     if (options.beforeSeq !== undefined) integer(options.beforeSeq, 'beforeSeq', 0)
     if (options.throughSeq !== undefined) integer(options.throughSeq, 'throughSeq', -1)
     signal.throwIfAborted()
-    const page = await this.ctx.sessionController.page({
+    const page = await this.ctx.sessionController.events({
       address: { kind: 'session', sessionId: sessionId as SessionId }, maxMessages,
       ...(options.beforeSeq === undefined ? {} : { beforeSeq: options.beforeSeq }),
       ...(options.throughSeq === undefined ? {} : { throughSeq: options.throughSeq }),
@@ -282,7 +292,7 @@ export class HarnessBridge {
     let candidate: SpiritOwnerRequest | undefined
     for (;;) {
       signal.throwIfAborted()
-      const page = await this.ctx.sessionController.page({
+      const page = await this.ctx.sessionController.events({
         address: { kind: 'session', sessionId: sessionId as SessionId }, maxMessages: 50,
         turnWindow: { minMessages: 1, minTurns: 1 },
         ...(beforeSeq === undefined ? {} : { beforeSeq }), ...(throughSeq === undefined ? {} : { throughSeq }),
@@ -329,10 +339,20 @@ export class HarnessBridge {
       provider: nonempty(selection.provider, 'provider'), model: nonempty(selection.model, 'model'),
       ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(nonempty(selection.reasoningEffort, 'reasoningEffort')) }),
     }
-    await this.ctx.llm.resolveCallConfig(selected, signal)
+    requireSupportedModel(selected)
+    requireSupportedModel(await this.ctx.llm.resolveCallConfig(selected, signal))
     signal.throwIfAborted()
     // resolveCallConfig materializes defaults. Omission must remain omission in the durable choice.
     return selected
+  }
+
+  private checkSingleRoot(workspace: Workspace) {
+    const registry = this.ctx.workspaceRegistry, env = registry.environments
+    const path = env.mainDirectory(workspace.defaultEnvironmentId)
+    if (env.require(workspace.defaultEnvironmentId).resources.length !== 1 ||
+        registry.list().filter(w => env.mainDirectory(w.defaultEnvironmentId) === path).length !== 1) {
+      throw new Error('该目录对应多个工作区或包含其他目录，请指定 workspaceId')
+    }
   }
 
   async create(input: CreateSpiritSession = {}) {
@@ -348,6 +368,15 @@ export class HarnessBridge {
       title: input.title, agentPreset: input.agentPreset, permissionPreset: input.permissionPreset, selection: input.model }
     await this.authorize('session.create', details, signal)
     // Preflight invalid choices before creating a visible, empty session.
+    if (input.cwd && !input.privateMain) {
+      // The native creator owns creation of new directories. rc.1 realpaths
+      // existing roots before lookup, so only ENOENT means no preflight match.
+      const existing = await this.ctx.workspaceRegistry.resolveByPath(input.cwd).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return undefined
+      })
+      if (existing) this.checkSingleRoot(existing)
+    }
     const selected = input.model ? await this.validatedSelection(input.model, signal) : undefined
     if (input.permissionPreset !== undefined) this.ctx.permissionPresets.resolve(input.permissionPreset)
     await this.authorize('session.create', details, signal)
@@ -381,7 +410,7 @@ export class HarnessBridge {
 
   /**
    * A native cwd alone does not make an ordinary blank Session usable in the
-   * rc.5 web composer. Register its actual directory and durable membership;
+   * 0.4.0-rc.1 web composer. Register its actual directory and durable membership;
    * preserve existing Workspace identity and title rather than inventing a
    * parallel directory or rewriting the Session header.
    */
@@ -392,14 +421,23 @@ export class HarnessBridge {
     const agent = await this.resolve(sessionId, signal), cwd = agent.session.header.cwd
     if (!cwd || !isAbsolute(cwd)) throw new Error('Session has no absolute workspace directory')
     const details = { sessionId, cwd, title: options.title }
-    let workspace = await this.ctx.workspaceRegistry.resolveByPath(cwd)
+    const registry = this.ctx.workspaceRegistry
+    const owner = registry.resolveBySession(agent.id)
+    let workspace = owner ?? await registry.resolveByPath(cwd)
     await this.authorize('session.workspace', details, signal)
     this.assertLive(agent)
     if (!workspace) workspace = await this.ctx.workspaceRegistry.create(cwd, options.title)
     await this.authorize('session.workspace', { ...details, workspaceId: workspace.id }, signal)
     this.assertLive(agent)
-    await workspace.attachSession(agent.id)
-    return { sessionId, workspaceId: workspace.id, path: workspace.path, title: workspace.title }
+    const path = registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+    if (!owner) {
+      // Membership belongs to a workspace id. A bare path cannot opt a new session
+      // into additional directories, or disambiguate two workspaces sharing a root.
+      this.checkSingleRoot(workspace)
+      if (registry.resolveBySession(agent.id)) throw new Error('工作区归属已变更')
+      await workspace.attachSession(agent.id)
+    } else if (registry.resolveBySession(agent.id)?.id !== owner.id) throw new Error('工作区归属已变更')
+    return { sessionId, workspaceId: workspace.id, path, title: workspace.title }
   }
 
   async selectModel(sessionId: string, selection: ModelSelection, callerSignal?: AbortSignal): Promise<ModelSelection> {
@@ -486,6 +524,7 @@ export class HarnessBridge {
       this.assertLive(agent)
       const duplicate = previous !== undefined
       if (!duplicate) {
+        requireSupportedModel(agent.model.current())
         input.beforeEnqueue?.(agent)
         if (mode === 'context') agent.inject(message)
         else if (mode === 'steer') agent.steer(message)

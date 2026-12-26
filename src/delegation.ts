@@ -1,3 +1,4 @@
+import { requireSupportedModel } from './model-policy.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
@@ -70,6 +71,7 @@ export class SpiritDelegation {
         }
         this.assert(run.lease, signal)
       }
+      if (delegated) requireSupportedModel(step.modelSelection)
       if (delegated && (!run || !this.usable(run.lease))) return { kind: 'reject' }
       if (this.staleWake.delete(step.agent) && step.step === 1 && !step.messages.length) return { kind: 'reject' }
       const decision = this.admitMessages(agent, step.messages, await next())

@@ -1,0 +1,19 @@
+{
+  "compiler": "1.101.0",
+  "args": [
+    "names.rs",
+    "--edition=2024",
+    "--target",
+    "wasm32-unknown-unknown",
+    "--crate-type=cdylib",
+    "-Copt-level=3",
+    "-Cpanic=abort",
+    "-Cstrip=symbols",
+    "-Clto=fat",
+    "-Ccodegen-units=1",
+    "-Clink-arg=--max-memory=134217728"
+  ],
+  "source": "a4bc85314bf326107e05dc71b1dd3952f9ed2337822cb8a1351db4006cbe5282",
+  "wasm": "1dd0b4573a8236910164cfebdd6910c8635848e47c447b755337edee17bf9b13",
+  "bytes": 21329
+}

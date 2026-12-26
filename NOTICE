@@ -1,29 +1,95 @@
-dsh-jingshen 0.5.1 · 精神
+精神 · dsh-jingshen 0.5.2 / Repository notices / 仓库权利通知
+生效日期 / Effective date (UTC) · 2026-12-26 · 依 LICENSE 第 1 条 / subject to section 1
 
-This is an independently adapted personal plugin, not an official DeepSeek product.
-It incorporates code from deepseek-ai/dsh-superagent-prototype under the MIT license.
-Upstream snapshot: 8c32a9dc5d72c033816c6a8110b37f40cf94fba4
-Upstream URL: https://github.com/deepseek-ai/dsh-superagent-prototype
-The upstream LICENSE is included unchanged.
+项目署名 fenglin。项目独立改造，未获得上游或云端服务方背书。署名不证明
+已获得每一处贡献的著作权。历史 MIT、上游、依赖与素材的独立权利继续保留。
+仓库采用《精神非商业源码许可 1.0》。仅对有权按此许可提供的新增表达
+适用。允许自然人及组织免费用于真正非商业活动。不得商用，包括以非营利名义
+经营或收费交付。禁止 Claude 运行精神，禁止交由 Claude 读取、修改受保护代码或用其
+训练 Claude。正文和生效条件见 LICENSE，归属证据与未决事项见 docs/LICENSING.md。
 
-The personal bundle reuses the upstream transactional Engine, SQLite Store and
-Effects queue. Necessary upstream source and migration assets are included in
-upstream/; PROVENANCE.json records small Harness API and asset-path adaptations.
-Conversation delivery, delegation and session-local model selection use DeepSeek Harness 0.3.0-rc.5.
-The GitHub/Feishu watchers, team setup, team prompts and upstream management UI are not mounted.
+Project credit: fenglin. This independently adapted personal plugin is not
+an official DeepSeek product. Credit is not proof of ownership of every
+contribution. The Jingshen Noncommercial Source License
+1.0 is a custom source-available policy, outside the OSI Open Source
+Definition. Only authorized new expression is eligible. The license permits
+free, genuinely noncommercial use by individuals and organizations. It
+excludes commercial activity and paid delivery even under a nonprofit
+label. It prohibits Claude operation and supplying covered code to Claude
+for reading, modification or training. See LICENSE for
+conditions, and docs/LICENSING.md for the rights and review record.
 
-The interpretation of Hegel and the new experience, memory, runtime and UI code belong
-to this adaptation. No claim is made that the software literally has consciousness,
-reproduces the philosophical necessity of the Phenomenology, or attains absolute knowing.
+Historical MIT and SuperAgent
+-----------------------------
 
-Live vision uses the selected Harness model's native image input and the
-Harness attachment store. No visual recognition model is distributed.
-Character artwork was generated for this adaptation
-using the visual reference provided by its author.
+Copyright (c) 2026 DeepSeek Harness Team
 
-Call synthesis uses the Breeze Blue cloud API with the public catalog
-voice 大肥鱼（迷糊版）, voc_8yud7hz7c9q2. The service and hosted voice are
-provided by Breeze Blue under its own terms. Official voice page:
+LICENSES/MIT-legacy.txt reproduces this project's unmodified root MIT
+license through public commit e7ec767f4117cd4af0d1bf523e69db7aebf82879.
+All rights already granted, including for prior project modifications,
+remain available under their original terms. No claim is made that the
+upstream team authored all changes. Retain the full MIT notice.
+
+This adaptation incorporates the transactional Engine, SQLite Store and
+Effects queue from deepseek-ai/dsh-superagent-prototype. Its original MIT
+license remains in upstream/LICENSE, including for upstream expression
+compiled into lib/. Source, prompts and migration assets are in upstream/.
+upstream/PROVENANCE.json records the snapshot and local compatibility work.
+https://github.com/deepseek-ai/dsh-superagent-prototype/tree/8c32a9dc5d72c033816c6a8110b37f40cf94fba4
+The GitHub/Feishu watchers, team setup, team prompts and upstream management
+UI are not mounted. The philosophical interpretation and the experience,
+memory, runtime and UI changes are part of the adaptation. No claim is made
+that this program has consciousness or attains absolute knowing.
+
+Host and JavaScript dependencies
+---------------------------------
+
+This release targets DeepSeek Harness 0.4.0-rc.1. The host's MIT notice,
+Copyright (c) 2026 DeepSeek, is in LICENSES/Harness-MIT.txt.
+https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.4.0-rc.1
+Harness, Cordis, Schemastery, React and separately installed packages such
+as zod and proper-lockfile retain their own licenses. Node.js and its SQLite
+runtime are supplied separately. Keep the original notices if redistributing
+these components. Dependency declarations do not relicense their code.
+
+Rust and WebAssembly
+---------------------
+
+kernel/names.wasm is built from kernel/names.rs for wasm32-unknown-unknown
+using Rust 1.101.0, LLVM 23.1.8. It may include portions of Rust's standard
+library and compiler builtins. No compiler or toolchain is bundled.
+Copyright (c) The Rust Project Contributors
+Copyright (c) The Rust Project Developers (https://thanks.rust-lang.org)
+Relevant additional credits from the Rust library distribution include
+2003–2019 University of Illinois at Urbana-Champaign, 2014 Alex Crichton
+and 2019 The Crossbeam Project Developers. Unicode data © 1991–2024
+Unicode, Inc. Original rights and alternatives are preserved.
+LICENSES/Rust-MIT.txt and LICENSES/Rust-Apache-2.0.txt cover Rust where
+applicable. See LICENSES/Rust-Unicode-3.0.txt for Unicode data,
+LICENSES/Rust-compiler-builtins.txt for MIT and Apache-2.0 with LLVM
+exceptions and compiler-rt credits, LICENSES/Rust-libm.txt for the math
+library, and LICENSES/Rust-wasm-dependencies.txt for target library notices.
+https://github.com/rust-lang/rust/tree/1.101.0/library
+
+Media and hosted services
+--------------------------
+
+Browser voice activity detection uses WebRTC libfvad from
+@echogarden/fvad-wasm 0.2.0, under BSD-3-Clause.
+Copyright (c) 2011, The WebRTC project authors. All rights reserved.
+Copyright (c) 2016 Daniel Pirch
+Retain media/voice/vad/LICENSE, LICENSE-libfvad, NOTICE and PATENTS together
+with these assets. The WebRTC patent grant has its own scope and conditions.
+
+Live vision uses the selected Harness model's native image input and
+attachment store. No visual recognition model is distributed. According to
+the 0.5.0 and 0.5.1 notices, the character artwork was generated for this
+adaptation using a visual reference provided by its author. Earlier artwork,
+screenshots, referenced designs, logos and any third-party elements are
+excluded from the new license claim. No separate ownership or exclusive
+rights in those elements are asserted.
+
+Call synthesis uses the Breeze Blue cloud API with the public catalog voice
+大肥鱼（迷糊版）, voc_8yud7hz7c9q2. The hosted voice and API remain subject
+to the provider's own terms. No license to its model or voice is granted.
 https://breezeblue.ai/zh/voice-library/dafeiyu-dreamy-girl-voice-v8yud7hz7c9q2
-
-Browser voice activity detection uses WebRTC libfvad from @echogarden/fvad-wasm 0.2.0. See media/voice/vad/ for attribution, licenses and patent grant.

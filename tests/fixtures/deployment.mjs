@@ -1,4 +1,4 @@
-// Isolated rc.5 deployment tests only. No system trust change or real DNS.
+// Isolated 0.4.0-rc.1 deployment tests only. No system trust change or real DNS.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -88,7 +88,7 @@ export async function deployment(mode,scratch) {
   const tls = mode === 'http' ? null : certificates(root,ip)
   const reservation = http.createServer()
   const port = await listen(reservation,listenIp)
-  const prefix = proxy ? '/lab/ui/' : '/'
+  const prefix = proxy && process.env.SPIRIT_PROXY_ROOT !== '1' ? '/lab/ui/' : '/'
   const edge = proxy && proxyServer(tls,port,prefix)
   const externalPort = proxy ? await listen(edge,ip) : port
   await new Promise(resolve=>reservation.close(resolve))

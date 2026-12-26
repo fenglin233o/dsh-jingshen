@@ -1,9 +1,10 @@
+import { isClaude, modelNotice } from './model-policy.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { BlockAssembler, type PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap { 'jingshen-vision': true }
 }
 
@@ -35,17 +36,19 @@ export function requireVision(modalities?: readonly string[]): void {
 async function prepare(ctx: Context, agent: Agent, route: VisionRoute, signal: AbortSignal) {
   const selected = agent.model.current()
   if (!selected || !sameRoute(selected, route)) throw new VisionError(changed)
+  if (isClaude(selected)) throw new VisionError(modelNotice)
   // The same registration must supply the modality decision AND serialize the images.
   // A standalone catalog check leaves a race with a replaced text-only adapter.
   const call = await ctx.llm.prepareCall(selected, signal, (controls, info) => ({
     ...controls, maxTokens: Math.min(768, info.defaultMaxTokens ?? 768),
   }))
+  if (isClaude(call.config)) throw new VisionError(modelNotice)
   requireVision(call.inputModalities)
   return call
 }
 
 export async function admitImage(ctx: Context, data: string): Promise<ImageAttachmentRef> {
-  // rc.5 owns format validation, pixel limits and content-addressed storage.
+  // 0.4.0-rc.1 owns format validation, pixel limits and content-addressed storage.
   // Never accept a browser-supplied attachment id or a URL as an image.
   const [part] = await ctx.attachments.admitPromptContent([{ type: 'image', data, mediaType: 'image/jpeg' }])
   if (part?.type !== 'image') throw new VisionError('宿主未能接收这帧画面。')

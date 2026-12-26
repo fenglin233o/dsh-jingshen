@@ -5,7 +5,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 export class OpportunityTurn {
   private number = -1
   private input = ''
-  // rc.5 refreshes context before appending user/message. Only use admitted,
+  // 0.4.0-rc.1 refreshes context before appending user/message. Only use admitted,
   // direct user text here. Selection is local. It never changes permissions.
   get subject() { return this.input }
   private independent = false

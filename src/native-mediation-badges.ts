@@ -2,7 +2,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import { spiritRequest } from './spirit-ui.tsx'
 
-// The rc.5 Chat surface publishes its render keys and matching settled nodes.
+// The 0.4.0-rc.1 Chat surface publishes its render keys and matching settled nodes.
 // The assistant-actions slot belongs to the turn tail and misses earlier replies.
 type ChatSnapshot = { nodes: {
     get(key: string): { kind: string; data?: { status?: string; finalNode?: { messageId?: MessageId } } } | undefined

@@ -1,3 +1,4 @@
+import { isClaude, modelNotice } from './model-policy.ts'
 import { AudioUnavailable, changed } from './cloud-audio.ts'
 import type { MediaRoute } from './media-route.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -88,6 +89,7 @@ export class VoiceService {
   private async detect() {
     const generation = this.generation
     const route = this.options.selected?.()
+    if (isClaude(route)) throw new AudioUnavailable(modelNotice)
     const key = (current?: MediaRoute) => JSON.stringify([current?.provider, current?.model, current?.reasoningEffort])
     const selected = key(route)
     const check = () => {

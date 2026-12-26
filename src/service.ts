@@ -1,4 +1,6 @@
 /** Personal application composed over SuperAgent's reusable Engine, Store and Effects. */
+import { workerId } from './history-queries.ts'
+export { workerId } from './history-queries.ts'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -27,7 +29,6 @@ export interface Transport {
   send(sessionId: string, id: string, text: string, notice?: boolean): Promise<void>
   stop(sessionId: string): Promise<void>
 }
-export const workerId = (ticket: Ticket) => `spirit-${ticket.id}-${latestAssignment(ticket)!.id}`
 const workerSessionId = /^spirit-([a-f0-9]{32})-([a-f0-9]{32})$/
 const recoveryInstruction = '宿主进程曾中断。先读取保留的会话、工作区与相关系统的实际状态，再判断下一步；已经完成的外部操作不要重复执行。可继续、等待或如实报告阻碍，无需为重启本身要求本人重新授权。'
 const requestSource = (request: WorkRequest): RequestSource => {
@@ -398,10 +399,11 @@ export class PersonalService {
     return this.store.tickets.open().map(ticket => ({ id: ticket.id, title: ticket.title, sessionId: workerId(ticket),
       report: latestAssignment(ticket)?.report, attention: ticket.attention, busy: this.busy.has(ticket.id), experience: this.book.context(ticket.id) }))
   }
+  status() { return { health: this.health.all, busy: this.busy.size, paused: this.isPaused() } }
   snapshot() {
     return { tasks: this.store.tickets.list().map(ticket => ({ ...ticket, sessionId: workerId(ticket), experience: this.book.get(ticket.id) })),
       memories: this.book.memories().filter(item => item.state !== 'forgotten'), reflections: this.book.reflections(),
-      health: this.health.all, busy: this.busy.size, paused: this.isPaused() }
+      ...this.status() }
   }
   async stop(): Promise<void> {
     this.closing = true; clearInterval(this.timer)

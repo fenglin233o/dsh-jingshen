@@ -1,0 +1,5 @@
+# Match the kernel source digest and archive bytes even under core.autocrlf.
+* text=auto eol=lf
+*.wasm binary
+*.png binary
+*.tgz binary

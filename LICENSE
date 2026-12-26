@@ -1,21 +1,237 @@
-MIT License
+精神非商业源码许可 1.0
+Jingshen Noncommercial Source License 1.0
 
-Copyright (c) 2026 DeepSeek Harness Team
+Policy-Status: EFFECTIVE
+Policy-Date: 2026-12-26
+项目 / Project: https://github.com/fenglin233o/dsh-jingshen
+历史基线 / Legacy baseline: e7ec767f4117cd4af0d1bf523e69db7aebf82879
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+正文 / Terms
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. 生效与适用范围
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+本许可是本项目自订的源码公开许可，不符合 OSI 开源定义。只有在相关权利人批准，
+并在上述项目公开 main 分支根目录发布标记为 EFFECTIVE、载明 UTC 生效日期的
+最终文本后，本许可才从该次发布与所载日期两者中较晚的时点起生效。以首次满足
+上述条件的公开提交为起点，适用于其全仓及后续沿用本许可的版本和副本。仅修改
+包版本、分支名、标签或本地文件不能使本许可生效。
+
+“许可人”是就各自贡献有权授予并实际按本许可提供权利的著作权人或获授权者。
+“受保护内容”仅指许可人在上述起点或以后首次按本许可提供、有权许可、受著作权
+保护且未先行以 MIT 或其他独立许可提供的新增表达。可包括程序、脚本、测试、
+配置、文档、原创素材及其编译、翻译或改编中所含的该等表达。代码包含其源码、
+补丁、可还原其表达的片段及目标代码。根目录政策适用于全仓，不限某个安装包。
+
+不属于受保护内容的有历史 MIT 材料（含项目自己的既有代码）、上游及其他第三方
+材料、单独许可的贡献、未经授权的部分、公共领域材料和不受著作权保护的事项。
+同一文件或构建产物可以含有多种许可的部分。整理、移位、重编译或合并不改变
+原有权利。适用的 MIT 许可（含其商用及再分发权）与其他独立许可继续依其各自
+条件有效，不受下述用途限制。详见 NOTICE、LICENSES/ 及各组件原文。
+
+2. 授权
+
+自生效后，你仅在同意并遵守本许可各条件时，方可依赖本许可行使权利。每一许可人
+就其受保护内容授予自然人及组织全球、免费、非独占、不可转让、不可再许可的
+著作权许可。组织可通过其授权人员在该组织获准的用途内行使这些权利。
+
+在著作权保护期内，除第 6 条终止情形外，你可为真正非商业目的访问、下载、复制、
+安装、运行、研究、测试、修改、编译、翻译、改编、备份和恢复，也可按第 5 条免费
+发行、展示或通过信息网络提供原件或修改版。你可在自己有权操作的设备或托管环境
+中使用，包括远程访问及经授权的源码改造。
+
+3. 禁止商用
+
+以具体使用的目的和实际活动判断是否属于非商业用途。个人学习、兴趣项目、私人
+通信、学校的非商业教学和研究、公益组织的无偿公益服务，以及其他自然人或组织
+的真正非商业活动均可免费使用。组织的登记性质本身既不排除许可，也不豁免限制。
+
+不得将受保护内容直接或间接用于牟利、获取商业利益、生产经营、收费交付、出售、
+出租、收费部署、付费或广告变现的服务、商业产品集成或其他商业用途。以非营利、
+教育或公益名义开展上述活动仍属禁止。免费向最终用户提供或尚未盈利本身不构成
+例外。仅因参与者领取正常薪酬，或使用者支付正常设备、网络、托管或模型服务费用，
+不会使原本真正非商业的使用成为商用。服务方不因此取得独立使用权。
+
+4. Claude 限制
+
+“Claude”指 Anthropic 的 Claude 系列模型，包括经其他名称、接口、代理、网关、
+托管商或集成工具实际调用的该系列模型。单纯使用同一厂商的其他产品、名称相似
+或接口兼容，不等于使用 Claude。
+
+无论个人或组织，即使免费或出于非商业目的，也不得让 Claude 运行或驱动含受保护内容的精神或其改版，
+包括用作主模型、子代理、后台决策模型或替其执行任务的模型。不得直接或安排他人
+向 Claude 提供受保护代码供其读取、分析、审查、修改或生成改动，也不得将其用于
+训练或微调 Claude，或为此提供数据集。这包括粘贴片段、上传文件或补丁、指定链接
+抓取、授权访问代码仓库、接入自动审查和提供可检索的代码上下文。不得通过改名、
+拆分、转码或中转实施上述行为。依第 5 条向公众一般性分享且未针对 Claude 提供或
+安排访问，本身不视为向 Claude 交付。技术上未阻止某项使用不代表已授权。
+
+5. 分享与归属
+
+分享原件或修改版须免费、不涉及商业用途，并随附本许可全文、NOTICE 和所含各部分
+应有的许可、版权、署名、专利及免责声明。修改版还须显著标明改动及日期，不得
+暗示原作者、上游或服务方认可或担保。不得去除受保护内容上的用途限制或将其标为
+可商用或 OSI 开源。可对你有权处置的独立新增部分自订相容条款，但不得改变他人
+部分的权利。每个符合条件的接收者直接依本许可从许可人取得对受保护内容的许可。
+分享混合版本还须独立满足每个其他组件的条件。
+
+6. 终止与保留事项
+
+违反本许可条件时，依本许可取得的权利自动终止。你应立即停止相关行为，停止依赖
+本许可使用和分发，采取合理措施撤回由你控制的违规访问及副本，并纠正违规。恢复
+须经相关许可人书面同意。终止不影响遵约接收者独立取得的权利、其他许可证下的
+权利、法定权利或已产生的责任。第 7、8 条在终止后继续适用。
+
+本许可不转让所有权，不授予商标、专利或第三方服务和数据的使用权，不扩展系统、
+账户、宿主或模型权限。个人输入、历史记录和输出不因使用本软件自动适用本许可，
+其中含有的受保护内容仍按本许可处理。未授予的权利由各权利人保留。
+
+7. 法律边界与风险
+
+本许可不限制无需许可即可依法行使的权利、不得排除的例外或其他独立取得的权利。
+在适用法律允许的最大范围内，受保护内容按现状提供，不保证适销性、特定用途的
+适用性、不侵权、准确、安全或持续可用。许可人不承担因使用或无法使用产生的损失，
+包括数据损失、服务中断和第三方费用。依法不能排除或限制的责任及保障不受影响。
+
+8. 解释
+
+中英文表达同一条款，若有歧义以中文为准，但强制性法律另有规定的从其规定。
+部分条款无效时，其余条款在法律允许的范围内继续有效。后续文本不追溯改变已依
+本版本取得的许可。适用法律与争议管辖依有关法律确定。
+
+1. Effective date and scope
+
+This custom source-available license does not meet the OSI Open Source
+Definition. It takes effect only after approval by the relevant rights
+holders and publication of the final text at the root of the public main
+branch of the project above, marked EFFECTIVE and bearing a UTC effective
+date. The later of publication and the stated date controls. Starting with
+the first public commit meeting those conditions, it governs the repository
+as a whole and subsequent versions and copies carrying this license. A change
+of package version, branch name, tag or local file cannot activate this license.
+
+Each "Licensor" is a copyright holder or authorized party entitled to grant
+and actually offering rights under this license in its own contribution.
+"Covered Material" means only new copyrightable expression first offered by
+a Licensor on these terms at or after that starting point, within the
+Licensor's authority and not previously made available under MIT or another
+independent license. It can include programs, scripts, tests, configuration,
+documentation, original assets and such expression contained in compiled,
+translated or adapted forms. Code includes source, patches, excerpts from
+which that expression can be recovered, and object code. The root policy
+applies repository-wide, beyond any one installation package.
+
+Excluded are historical MIT materials including this project's own existing
+code, upstream and other third-party materials, separately licensed
+contributions, material lacking authorization, public-domain material and
+matters outside copyright. A file or build may contain portions under
+different licenses. Reorganization, relocation, recompilation or combination
+does not change existing rights. Applicable MIT permissions, including
+commercial use and redistribution, and other independent licenses continue
+on their own terms free of the use restrictions below. See NOTICE, LICENSES/
+and the original component terms.
+
+2. Grant
+
+Once effective, this license may be relied on only if you agree to and meet
+its conditions. Each Licensor grants individuals and organizations a worldwide,
+royalty-free, nonexclusive, nontransferable and nonsublicensable copyright
+license in its Covered Material. An organization may exercise these rights
+through its authorized personnel within the organization's permitted uses.
+
+For the term of copyright, subject to termination under section 6, you may
+access, download, copy, install, run, study, test, modify, compile, translate,
+adapt, back up and restore it for genuinely noncommercial purposes. You may
+also distribute, display or make original or modified copies available online
+free of charge under section 5. You may use devices or hosted environments
+you are entitled to operate, including for remote access and authorized
+source changes.
+
+3. No commercial use
+
+The purpose and actual conduct of each use determine whether it is
+noncommercial. Personal study, hobbies, private communications, noncommercial
+teaching and research at schools, free public-interest services by charities
+and other genuinely noncommercial activities of individuals or organizations
+are permitted free of charge. An organization's legal status alone neither
+disqualifies it nor exempts it from the restrictions.
+
+You must not use Covered Material directly or indirectly for profit,
+commercial advantage, business operations, paid delivery, sales, rental,
+paid deployment, paid or ad-supported services, integration into commercial
+products or any other commercial purpose. Conducting such activities under
+a nonprofit, educational or charitable label remains prohibited. Free access
+for end users or lack of profit to date creates no exception. Ordinary pay
+for personnel or ordinary payments for equipment, connectivity, hosting or
+model services do not by themselves make a genuinely noncommercial use
+commercial. Providers gain no independent rights as a result.
+
+4. Claude restrictions
+
+"Claude" means Anthropic's Claude family of models, including when actually
+accessed under other names or through APIs, proxies, gateways, hosting
+providers or integrated tools. Other products of the same vendor, similar
+names or API compatibility alone do not establish use of Claude.
+
+Individuals and organizations must not have Claude run or drive Jingshen
+or a modified version containing Covered Material, even for free or
+noncommercial purposes. This includes using Claude as a primary
+model, subagent, background decision maker or model performing tasks for it.
+You must not provide covered code to Claude, directly or through others, for
+reading, analysis, review, modification or generation of changes. You must
+not use that code to train or fine-tune Claude or supply datasets for those
+purposes. This includes pasting snippets, uploading files or patches, directing
+retrieval from links, granting repository access, connecting automated reviews
+and providing searchable code context. You must not use renaming, splitting,
+transcoding or intermediaries to do any of the above. General public sharing
+under section 5 without targeting or arranging access for Claude does not by
+itself constitute delivery to Claude. Absence of a technical block does not
+grant permission.
+
+5. Sharing and attribution
+
+Share original or modified copies only free of charge for noncommercial
+purposes. Include the full text of this license, NOTICE and applicable
+licenses, copyright notices, credits, patent notices and disclaimers for all
+included parts. Mark modified versions prominently with changes and dates.
+Do not imply endorsement or warranty by original authors, upstreams or
+service providers. Do not remove use restrictions from Covered Material
+or label it as commercially usable or OSI open source. You may set compatible
+terms for independent additions you control without changing rights in other
+parts. Each eligible recipient obtains rights in Covered Material directly
+from the Licensors under these terms. Sharing a mixed version also requires
+independent compliance with the terms of each other component.
+
+6. Termination and reservations
+
+Breach automatically terminates your rights under this license. Immediately
+stop the offending conduct, stop use and distribution in reliance on this
+license, take reasonable steps to revoke noncompliant access and withdraw
+noncompliant copies you control, and remedy the breach. Reinstatement requires
+the relevant Licensors' written agreement. Termination does not affect
+independent rights of compliant recipients, rights under other licenses,
+statutory rights or accrued liability. Sections 7 and 8 survive termination.
+
+This license transfers no ownership, grants no rights to trademarks, patents,
+third-party services or data and extends no system, account, host or model
+permissions. Personal inputs, history and outputs do not automatically come
+under this license through use of the software. Covered Material within them
+remains subject to it. Respective rights holders reserve all ungranted rights.
+
+7. Legal limits and risk
+
+These terms leave intact rights exercisable by law without permission,
+mandatory exceptions and rights obtained independently. To the fullest
+extent permitted by applicable law, Covered Material is supplied as is,
+without warranties of merchantability, fitness for a particular purpose,
+noninfringement, accuracy, security or continued availability. Licensors
+disclaim liability for losses from use or inability to use it, including
+data loss, service interruptions and third-party costs. Liability and
+protections that cannot lawfully be excluded or limited remain intact.
+
+8. Interpretation
+
+Both languages express the same terms. The Chinese text controls in case of
+ambiguity unless mandatory law provides otherwise. If a provision is invalid,
+the remainder continues to the extent permitted by law. Later texts do not
+retroactively change licenses obtained under this version. Applicable law
+and jurisdiction are determined by relevant law.

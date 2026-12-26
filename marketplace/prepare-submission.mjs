@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { toolsRoot, packageFile, jsonFile, requireValue, githubRepository, directoryPath } from './lib.mjs';
+import { checkLicenses } from '../scripts/check-licenses.mjs';
+import { toolsRoot, packageFile, localizedDisplay, jsonFile, requireValue, githubRepository, directoryPath } from './lib.mjs';
 
 try {
   const { values } = parseArgs({ options: {
     config: { type: 'string', default: resolve(toolsRoot, 'submission.config.json') },
     output: { type: 'string', default: resolve(toolsRoot, 'out/submission') },
   }, strict: true });
+  checkLicenses({ forPublication: true });
   const config = await jsonFile(values.config);
   requireValue(config.repository && config.branch, 'Fill repository and branch in submission.config.json with the actual public project; no files were generated.');
   const repo = githubRepository(config.repository);
@@ -26,20 +28,41 @@ try {
   const displayName = `${repo.owner}/${repo.repo}${path ? `#${manifest.name.split('/').at(-1)}` : ''}`;
   const url = path ? `${repo.url}/tree/${encodeURIComponent(config.branch)}/${path}` : repo.url;
   const filename = `${repo.owner}__${repo.repo}${path ? `--${path.replaceAll('/', '-')}` : ''}.yml`;
-  const en = '精神 is a personal assistant with persistent conversations, experience memory, autonomous intentions, and checked, reversible source changes.';
-  const zh = '精神是一款个人助手，可以延续会话、记录经验、形成主动意向，并通过验证、检查点和回退改造自身源码。';
-  // Keep the warning published by the catalog maintainers in both locales.
-  const catalogEn = `${en} Its HTTP routes have no DSH access check, so a web page open in your browser could call them.`;
-  const catalogZh = `${zh}它的 HTTP 路由没有 DSH 的访问检查，浏览器里打开的网页可以调用它们。`;
+  const { description } = await localizedDisplay(manifest, path => readFile(packageFile(path)));
+  const { en, zh } = description;
+  requireValue(en && zh && !/draft|草案/i.test(en + zh), 'Supply both approved policy descriptions.');
+  // Keep the catalog's security concern visible for a fresh maintainer review.
+  const catalogEn = en + ' Earlier versions were flagged for missing HTTP access checks. Review host authentication before deployment.';
+  const catalogZh = zh + ' 旧版曾因 HTTP 准入检查被警示。部署前请核实宿主认证。';
   const yaml = [`url: ${JSON.stringify(url)}`, `name: ${JSON.stringify(displayName)}`, 'category: agi', 'description:',
-    `  en: '${catalogEn}'`, `  zh: '${catalogZh}'`,
+    `  en: ${JSON.stringify(catalogEn)}`, `  zh: ${JSON.stringify(catalogZh)}`,
     ...(config.releaseTarball ? [`tarball: ${JSON.stringify(config.releaseTarball)}`] : []), ''].join('\n');
   await mkdir(values.output, { recursive: true });
   await writeFile(resolve(values.output, filename), yaml);
   const source = config.releaseTarball ? `Prebuilt release artifact: ${config.releaseTarball}` : `Package: ${manifest.name}@${manifest.version}`;
-  await writeFile(resolve(values.output, 'awesome-pr.md'), `Updates the existing listing for 精神 (dsh-jingshen). The bilingual descriptions use the product name shown in the plugin. The listing moves to AGI Architecture Exploration (agi) and retains both HTTP security warnings.\n\nThis PR updates only data/plugins/${filename}.\n\n${url}\n\n${source}\n`);
+  await writeFile(resolve(values.output, 'awesome-pr.md'), `Updates the existing listing for 精神 (dsh-jingshen). Please review the custom source-available license, legacy rights and restrictions in LICENSE and NOTICE. The current catalog warning concerns HTTP authentication. Please recheck the target version before accepting the proposed wording. Do not send protected code to Claude for review.\n\nThis PR updates only data/plugins/${filename}.\n\n${url}\n\n${source}\n`);
   const gitLine = config.commit ? `固定提交：${config.commit}\n包目录：${path || '仓库根目录'}\n` : '';
-  await writeFile(resolve(values.output, 'open-market-issue.md'), `### 插件地址 / Plugin link\n\n${url}\n\n包：${manifest.name}@${manifest.version}\n${gitLine}\n### 简短说明 / Summary\n\n${zh}\n\n它以持续的个人关系与事务处理为主线，结合跨会话操作、可纠正经验和自身源码改动。与仅记录体验或注入角色状态的插件不同，这个插件还协调主动意向、事务执行、暂停/停止及改动验证与恢复。\n\n### 补充信息 / Additional details\n\n- Harness ${manifest.engines.dsh}；Node.js ${manifest.engines.node}；MIT。\n- 已验证 Linux Web 与受控宿主集成；证据见包内 docs/verification.json。\n- Electron 桌面、Windows/PowerShell、真实模型的长期自主学习效果尚未验收。\n- 模型与工具由 Harness 提供；不包含模型密钥，不宣称训练 API 模型权重或验证意识。\n- 自身改造需源码写权限；完整激活使用独立监督启动器。\n- 上游来源见 NOTICE 与 upstream/PROVENANCE.json。\n\n开放插件市场只接受已发布 npm 或包含构建产物的固定 Git 提交；GitHub Release 附件不能单独作为它的来源。此文件是本地投稿草稿，未发送。\n`);
+  await writeFile(resolve(values.output, 'open-market-issue.md'), `### 插件地址 / Plugin link
+
+${url}
+
+包：${manifest.name}@${manifest.version}
+${gitLine}
+### 简短说明 / Summary
+
+${zh}
+
+${en}
+
+### 补充信息 / Additional details
+
+- Harness ${manifest.engines.dsh}，Node.js ${manifest.engines.node}。
+- ${manifest.license}。自定义源码公开许可，非 OSI 开源。请先确认收录、审查、镜像和分发方式符合许可。请勿将受保护代码交给 Claude 审查。
+- 旧版曾有 HTTP 准入警示，请复核本版本的宿主身份验证、设备撤权及部署条件。
+- 见包内 LICENSE、NOTICE、docs/LICENSING.md 及对应版本的验收记录。
+
+开放插件市场需要已发布的 npm 包或含构建产物的固定公开提交。此文件为未发送的本地草稿。
+`);
   console.log(JSON.stringify({ output: resolve(values.output), awesomeEntry: `data/plugins/${filename}`,
     targets: ['https://github.com/awesome-dsh-plugin/awesome-dsh-plugin', 'https://github.com/polang233/dsh-plugin-index/issues/new?template=plugin-add.yml'],
     publicSourceVerified: false, sent: false }, null, 2));

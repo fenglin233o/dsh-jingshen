@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Controlled integration test against the real Harness 0.3.0-rc.5 host.
+ * Controlled integration test against the real Harness 0.4.0-rc.1 host.
  * This file is both a CLI driver and a test-only Cordis companion plugin.
  * Its local deterministic adapter emits protocol fixtures, not model reasoning.
  * No provider account, paid request, or external message is used.
  *
- * node tests/runtime-smoke.mjs --runtime /path/to/rc5-install --scratch /tmp/spirit-runtime-test
+ * node tests/runtime-smoke.mjs --runtime /path/to/rc1-install --scratch /tmp/spirit-runtime-test
  * Use --suite open-activity to exercise the real idle timer in a separate profile.
  * Build Spirit first. The driver snapshots the package and uses an isolated DSH_HOME.
  */
@@ -125,7 +125,7 @@ export async function apply(ctx) {
     [/wait.*another question/iu, 'Of course. Tell me your other question. I am listening.'],
     [/[帮幫]我.*check the calendar.*告[诉訴]我[几幾][点點]/iu, '我会 check the calendar，然后告诉你时间。'],
   ]
-  const models = ['fixture-one', 'fixture-two'].map(id => ({ provider: PROVIDER, id, name: `Deterministic protocol fixture: ${id}`,
+  const models = ['fixture-one', 'fixture-two', 'claude-fixture'].map(id => ({ provider: PROVIDER, id, name: `Deterministic protocol fixture: ${id}`,
     inputModalities: visionFixture && id === 'fixture-one' ? ['text', 'image'] : ['text'], context: { contextWindow: 1_000_000 }, defaultMaxTokens: 4096,
     reasoning: { efforts: [{ id: 'low', name: 'Fixture low' }, { id: 'high', name: 'Fixture high' }], defaultEffort: 'low' } }))
   class FixtureAdapter extends LlmAdapter {
@@ -137,6 +137,7 @@ export async function apply(ctx) {
       return selected
     }
     async *stream(options) {
+      if (options.model === 'claude-fixture') appendFileSync(join(process.cwd(), 'mock-requests.txt'), options.sessionId + '\n')
       options.signal?.throwIfAborted()
       const toolName = name => options.tools?.some(tool => tool.name === `jingshen_${name}`) ? `jingshen_${name}` : `spirit_${name}`
       if (options.purpose === 'spirit-mediation') {
@@ -356,7 +357,7 @@ export async function apply(ctx) {
       if (req.method === 'GET' && route === '/sessions') return json(res, 200, await ctx.sessionController.list({}, new AbortController().signal))
       if (req.method === 'GET' && route === '/presets') return json(res, 200, await ctx.agentPresets.remoteExportList())
       if (req.method === 'GET' && route === '/workspaces') return json(res, 200, ctx.workspaceRegistry.list()
-        .map(value => ({ id: value.id, path: value.path, sessionIds: [...value.sessionIds] })))
+        .map(value => ({ id: value.id, path: ctx.workspaceRegistry.environments.mainDirectory(value.defaultEnvironmentId), sessionIds: [...value.sessionIds] })))
       if (req.method === 'POST' && route === '/overflow-once') {
         const { sessionId } = await readBody(req); overflowOnce.add(sessionId); return json(res, 200, { armed: true })
       }
@@ -364,7 +365,14 @@ export async function apply(ctx) {
         const directory = join(process.cwd(), 'owner-project-fixture')
         mkdirSync(directory, { recursive: true })
         const workspace = await ctx.workspaceRegistry.resolveByPath(directory) ?? await ctx.workspaceRegistry.create(directory, '本人项目')
-        return json(res, 200, { id: workspace.id, path: workspace.path })
+        return json(res, 200, { id: workspace.id, path: ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId) })
+      }
+      if (req.method === 'POST' && route === '/fixture-selection') {
+        const { sessionId, model } = await readBody(req)
+        assert(models.some(item => item.id === model))
+        const agent = await agentFor(sessionId)
+        agent.model.select({ provider: PROVIDER, model, reasoningEffort: 'low' })
+        return json(res, 200, agent.model.current())
       }
       if (req.method === 'POST' && route === '/native-create') return json(res, 200, await ctx.sessionController.create(await readBody(req)))
       if (req.method === 'POST' && route === '/native-custom-permissions') {
@@ -454,7 +462,7 @@ function findSessionId(value) {
   return [...flatten(value)].find(item => typeof item.sessionId === 'string')?.sessionId
 }
 
-// Keep a test-only Loader entry separate from the install under test. rc.5
+// Keep a test-only Loader entry separate from the install under test. 0.4.0-rc.1
 // rejects two distinct sources that both claim a browser package's name.
 export function fixtureEntry(scratch, source) {
   const root = join(scratch, 'host-fixture')
@@ -475,14 +483,14 @@ export async function installWebProfile({ binary, home, profileName, scratch, sn
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  const runtime = resolve(args.runtime ?? '/workspace/scratch/harness-rc5')
+  const runtime = resolve(args.runtime ?? process.env.RUNTIME ?? '.')
   const scratch = resolve(args.scratch ?? `/tmp/spirit-runtime-validation-${Date.now()}`)
   const packageSource = resolve(args.package ?? PACKAGE)
   const suite = args.suite ?? 'default'
   assert(['default', 'open-activity', 'mediation', 'chat', 'voice', 'approval-ui', 'world', 'memory', 'presentation', 'activation'].includes(suite), `Unknown runtime suite ${suite}`)
   const reportPath = join(scratch, 'report.json'), addressFile = join(scratch, 'runtime-address.json')
   const runtimeVersion = JSON.parse(readFileSync(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'))).version
-  assert.equal(runtimeVersion, '0.3.0-rc.5', 'This controlled integration test targets an exact Harness generation')
+  assert.equal(runtimeVersion, '0.4.0-rc.1', 'This controlled integration test targets an exact Harness generation')
   assert(existsSync(join(packageSource, 'lib/index.js')), 'Build Spirit before running runtime-smoke.mjs')
   const packageManifest = JSON.parse(readFileSync(join(packageSource, 'package.json')))
   const packageName = packageManifest.name
@@ -493,7 +501,7 @@ async function main() {
   const home = join(scratch, 'home'), profile = join(home, 'profiles', 'spirit-runtime-test'), snapshot = join(scratch, 'package'), state = join(scratch, 'state')
   assert(!existsSync(join(state, 'personal.sqlite')), 'Use a fresh scratch directory; restart is tested within one run')
   mkdirSync(snapshot, { recursive: true }); mkdirSync(state, { recursive: true })
-  for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'src', 'media', 'upstream', 'scripts', 'tests', 'docs', 'README.md', 'LICENSE', 'NOTICE', 'screenshots.json', 'marketplace/locale', 'marketplace/RELEASE-VALIDATION.md', 'tsconfig.json', 'tsdown.config.ts', 'vitest.config.ts']) {
+  for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'src', 'kernel', 'LICENSES', 'media', 'upstream', 'scripts', 'tests', 'docs', 'README.md', 'LICENSE', 'NOTICE', 'screenshots.json', 'marketplace/locale', 'marketplace/RELEASE-VALIDATION.md', 'tsconfig.json', 'tsdown.config.ts', 'vitest.config.ts']) {
     if (existsSync(join(packageSource, entry))) cpSync(join(packageSource, entry), join(snapshot, entry), { recursive: true })
   }
   mkdirSync(join(snapshot, 'node_modules'), { recursive: true })
@@ -506,7 +514,7 @@ async function main() {
   if (archive) {
     const installed = join(profile, 'node_modules', packageName)
     build.archive = createHash('sha256').update(readFileSync(archive)).digest('hex')
-    for (const file of ['lib/index.js', 'lib/client.js', 'package.json']) {
+    for (const file of ['lib/index.js', 'lib/client.js', 'lib/history-worker.js', 'kernel/names.wasm', 'package.json']) {
       const digest = root => createHash('sha256').update(readFileSync(join(root, file))).digest('hex')
       assert.equal(digest(installed), digest(packageSource), 'Installed file does not match the candidate ' + file)
     }
@@ -647,7 +655,7 @@ async function main() {
       assert.equal((await boot()).mainId, mainId)
       assert.notEqual(read(addressFile).pid, current.pid)
       assert.equal(read(marker), current.pid, 'the reverted plugin no longer runs the new startup callback')
-      evidence('supervised real rc.5 restart, receipt runtime hash and executed startup marker agree, rollback and subsequent boot restore the original implementation',
+      evidence('supervised real 0.4.0-rc.1 restart, receipt runtime hash and executed startup marker agree, rollback and subsequent boot restore the original implementation',
         { originalHash: build.indexSha256, runningHash: expected, status: receipt.status, sameMain: true })
       await complete(mainId)
       return
@@ -696,7 +704,7 @@ async function main() {
           assert(!feed.events.some(e => e.playback))
           await page.screenshot({ path: join(scratch, 'expression-covered.png') })
           await notice.getByRole('button', { name: /Continue|继续/ }).click()
-          evidence('rc.5 preview dialog leaves the covered launcher pending without a false playback report')
+          evidence('0.4.0-rc.1 preview dialog leaves the covered launcher pending without a false playback report')
         }
         await diagnose()
         await poll(async () => {
@@ -708,7 +716,7 @@ async function main() {
         assert(played.every(e => e.playback?.surface === 'launcher' && e.playback.mode === 'motion'))
         assert.deepEqual(await page.evaluate(() => window.actions), submitted)
         assert.deepEqual(errors, [])
-        evidence('native tool to rc.5 Chromium launcher, distinct consecutive waves and heart, then native session reads the visible playback reports',
+        evidence('native tool to 0.4.0-rc.1 Chromium launcher, distinct consecutive waves and heart, then native session reads the visible playback reports',
           { reports: played.map(e => ({ kind: e.kind, surface: e.playback.surface, visibleMs: e.playback.visibleMs })) })
         await complete(mainId)
       } finally { await browser.close() }
@@ -893,7 +901,7 @@ async function main() {
     assert.equal(refusal.result.decision.ticketId, undefined)
     evidence('declining a real owner request records model authorship and creates no task')
 
-    // A provider-confirmed overflow exercises the normal rc.5 automatic recovery
+    // A provider-confirmed overflow exercises the normal 0.4.0-rc.1 automatic recovery
     // path. The deliberately content-free summary cannot restore plugin state.
     await request('/overflow-once', { sessionId: mainId })
     const overflowing = randomUUID()
@@ -905,7 +913,7 @@ async function main() {
     const continued = (await request('/trace')).trace.find(row => row.scriptId === afterCompact)
     assert.equal(continued?.working?.orientation?.revision, state2.revision)
     assert(!continued.working.activeIntents.some(item => item.id === shared.id))
-    evidence('real rc.5 context overflow and native compaction retain the current orientation and do not revive cancelled work')
+    evidence('real 0.4.0-rc.1 context overflow and native compaction retain the current orientation and do not revive cancelled work')
 
     const subagentRuns = async () => (await request('/trace')).lifecycle
     const completedRun = async start => poll(async () => (await subagentRuns()).find(value => value.event === 'subagent/end'
@@ -1042,7 +1050,7 @@ async function main() {
         event.type === 'job/settled' && event.data.jobId === runningJob.id && event.data.status === 'killed'),
       'owner revocation kills the delegated background job', 6000)
       if (stoppedJob) {
-        // rc.5 replaces the cause of a still-stopping job if its owner tears down first.
+        // 0.4.0-rc.1 replaces the cause of a still-stopping job if its owner tears down first.
         assert(['kill', 'teardown'].includes(stoppedJob.data.cause))
         assert.equal(stoppedJob.data.producerReported, true)
         assert.match(stoppedJob.data.detail, /精神委派的权限或活动状态已改变/)
@@ -1099,7 +1107,29 @@ async function main() {
     evidence('a new native follow-up can continue the member under workspace access without restoring the revoked input')
     await request('/permissions', { mode: 'full' }, false)
 
+    const policyRoute = { provider: PROVIDER, model: 'claude-fixture' }
+    const selectedBefore = (await request('/model', undefined, false)).selected
+    await assert.rejects(request('/model', policyRoute, false), /精神不支持 Claude/)
+    assert.deepEqual((await request('/model', undefined, false)).selected, selectedBefore)
+    const refused = await run(mainId, 'jingshen_sessions', { action: 'model', sessionId: mainId, selection: policyRoute, reason: '本地模拟' }, { allowError: true })
+    assert.match(refused.result.error, /精神不支持 Claude/)
+    await request('/fixture-selection', { sessionId: mainId, model: 'claude-fixture' })
+    await assert.rejects(request('/chat', { requestId: randomUUID(), text: '受控模型拒用测试' }, false), /精神不支持 Claude/)
+    assert.equal((await inspect(mainId)).model.model, 'claude-fixture')
+    const refusedTurn = await turn(mainId, { id: randomUUID(), calls: [] })
+    const modelRefusal = refusedTurn.events.findLast(event => event.type === 'turn/end')?.data.reason
+    assert.match(JSON.stringify(modelRefusal), /精神不支持 Claude/)
+    const mockLog = join(scratch, 'mock-requests.txt')
+    assert(!existsSync(mockLog))
+    // Same local mock id on an unrelated native session must still reach the fixture.
+    const otherRoute = (await inspect(unmanaged.sessionId)).model
+    await request('/fixture-selection', { sessionId: unmanaged.sessionId, model: 'claude-fixture' })
+    await turn(unmanaged.sessionId, { id: randomUUID(), calls: [] })
+    assert.deepEqual([...new Set(readFileSync(mockLog, 'utf8').trim().split('\n'))], [unmanaged.sessionId])
+    await request('/fixture-selection', { sessionId: unmanaged.sessionId, model: otherRoute.model })
+    await request('/fixture-selection', { sessionId: mainId, model: selectedBefore.model })
     const catalog = await run(mainId, 'jingshen_sessions', { action: 'models' })
+    evidence('HTTP and native session selection refuse Claude, a restored unsupported model sends no provider request and a supported selection resumes')
     assert([...flatten(catalog.result)].some(value => value.id === 'high'))
     const childCreated = await run(mainId, 'jingshen_sessions', { action: 'create', title: 'Runtime fixture child', cwd: join(state, 'fixture-child'),
       selection: { provider: PROVIDER, model: 'fixture-one', reasoningEffort: 'low' }, reason: '测试原生会话创建，不连接外部服务' })
@@ -1116,6 +1146,11 @@ async function main() {
     assert.equal(relay.data.source.fromSessionId, mainId)
     const nativeRead = await run(mainId, 'jingshen_sessions', { action: 'read', sessionId: childId, maxMessages: 100 })
     assert([...flatten(nativeRead.result)].some(value => value.kind === 'spirit' && value.fromSessionId === mainId))
+    const search = await run(mainId, 'jingshen_sessions', { action: 'search', query: 'Runtime provenance fixture' })
+    assert.equal(search.result.available, true)
+    assert.equal(typeof search.result.complete, 'boolean')
+    assert(search.result.items.every(item => item.field !== 'thinking'))
+    evidence('session searchStream returns native index status without exposing private thinking')
     evidence('native create/read/post preserves self attribution and workspace membership', { childId, messageId: relay.data.id })
     await run(mainId, 'jingshen_sessions', { action: 'model', sessionId: childId,
       selection: { provider: PROVIDER, model: 'fixture-two', reasoningEffort: 'high' }, reason: '测试原生模型与推理强度的持久选择' })

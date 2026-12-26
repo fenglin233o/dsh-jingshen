@@ -106,7 +106,7 @@ export async function verifyPracticeMemory({ mainId, child, names, plan, file, c
     reason: '原判断已受限', inputs: names.map(tool => ({ tool, arguments: { topic } })) }, allowError)
   assert(invalid.event.data.message.isError)
   assert.equal(calls().length, before)
-  evidence('new conversation, native compaction and rc.5 restart preserve conditional meaning and reject swapped conditions before any MCP call')
+  evidence('new conversation, native compaction and 0.4.0-rc.1 restart preserve conditional meaning and reject swapped conditions before any MCP call')
 
   // The tool, arguments, successful completion and stored judgment all stay the same.
   writeFileSync(file + '.closed', 'closed')

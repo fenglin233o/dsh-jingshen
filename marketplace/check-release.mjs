@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { parseMarketIndex } from '@deepseek-ai/dsh-plugin-market-index';
+import { checkLicenses, licenseFiles } from '../scripts/check-licenses.mjs';
 import { packageRoot, packageFile, jsonFile, registry, localizedDisplay, entryFor, indexFor } from './lib.mjs';
 
 const { values } = parseArgs({ options: { online: { type: 'boolean', default: false } }, strict: true });
@@ -11,9 +12,13 @@ const warnings = [];
 const check = (condition, message) => { if (!condition) errors.push(message); };
 try {
   const manifest = await jsonFile(packageFile('package.json'));
+  const license = checkLicenses();
+  if (license.status === 'DRAFT') warnings.push('Draft license. This checks package contents and index syntax only. No public distribution approved.');
   check(manifest.private !== true, 'personal/package.json must not be private.');
   check(manifest.name !== 'dsh-spirit', 'The public npm name dsh-spirit belongs to another project. Choose the actual publishing name first.');
-  check(manifest.engines?.dsh === '0.3.0-rc.5', 'Keep engines.dsh at the tested 0.3.0-rc.5 until other versions are verified.');
+  check(manifest.engines?.dsh === '0.4.0-rc.1', 'This release targets Harness 0.4.0-rc.1.');
+  const parser = JSON.parse(await readFile(new URL(import.meta.resolve('@deepseek-ai/dsh-plugin-market-index/package.json')), 'utf8'));
+  check(parser.version === manifest.engines?.dsh, 'Use the corresponding Harness market parser.');
   check(manifest.engines?.node === '^24.22.3 || >=26.13.1', 'Expected the tested Node.js ^24.22.3 || >=26.13.1 requirement.');
   check(Array.isArray(manifest.keywords) && manifest.keywords.includes('dsh-plugin'), 'Add search keywords, including dsh-plugin.');
   check(!!manifest.repository, 'A real public source repository is required for the planned community submissions.');
@@ -53,9 +58,10 @@ try {
     }
     const names = new Set(packed.files.map(file => file.path));
     packSummary = { name: packed.name, version: packed.version, files: names.size, unpackedSize: packed.unpackedSize };
-    const required = ['lib/index.js', 'lib/client.js', 'README.md', 'LICENSE', 'NOTICE', 'scripts/run.mjs', 'scripts/spirit-recover.mjs', 'scripts/evolve.mjs', 'scripts/state-schema.mjs', 'src/vision-model.ts', 'src/recollection.ts', 'src/practice.ts', 'docs/MEMORY.md', 'docs/verification.json', 'docs/EVOLUTION.md', ...patches.filter(path => typeof path === 'string').map(path => path.replace(/^\.\//, ''))];
+    const required = ['lib/index.js', 'lib/client.js', 'lib/history-worker.js', 'README.md', 'scripts/run.mjs', 'scripts/spirit-recover.mjs', 'scripts/evolve.mjs', 'scripts/state-schema.mjs', 'src/vision-model.ts', 'src/recollection.ts', 'src/practice.ts', 'docs/MEMORY.md', 'docs/verification.json', 'docs/EVOLUTION.md', ...patches.filter(path => typeof path === 'string').map(path => path.replace(/^\.\//, ''))];
     required.push('src/cloud-audio.ts', 'src/media-route.ts', 'src/breeze-voice.ts',
-      'media/voice/vad/fvad.js', 'media/voice/vad/fvad.wasm', 'media/voice/vad/LICENSE', 'media/voice/vad/LICENSE-libfvad');
+      'src/history-worker.ts', 'src/model-policy.ts', 'src/projection.ts', 'scripts/check-licenses.mjs', 'scripts/build-kernel.mjs', 'tests/platform-install.mjs', 'kernel/names.rs', 'kernel/names.wasm', 'kernel/build.json',
+      ...licenseFiles);
     for (const name of names) {
       check(!/(?:^|\/)(?:local-speech|character-voice|voice\/local|node_modules)(?:\/|$)|\.(?:onnx|tflite|gguf|safetensors|data|mp3|wav)$/i.test(name),
         'Unexpected local model, voice recording or inference dependency: ' + name);
@@ -73,11 +79,20 @@ try {
   }
   const display = await localizedDisplay(manifest, path => readFile(packageFile(path)));
   check(display.title.en === '精神' && display.title.zh === '精神', 'Both marketplace locales must use the name 精神.');
+  for (const lang of ['zh', 'en']) {
+    const description = display.description?.[lang] ?? '';
+    check(description.includes('Claude') && /非商业|noncommercial/i.test(description), 'Missing policy summary in ' + lang);
+    check((lang === 'en' ? /individuals and organizations/i : /个人及组织/).test(description), 'Missing noncommercial users in ' + lang);
+    check(/草案|draft/i.test(description) === (license.status === 'DRAFT'), 'License status mismatch in ' + lang);
+  }
   // In-memory schema check only: timestamp zero is never written as a release index.
-  parseMarketIndex(indexFor(entryFor(manifest, display, {
+  const index = parseMarketIndex(indexFor(entryFor(manifest, display, {
     version: manifest.version, publishTimestamp: 0,
     source: { type: 'npm', registry }, engines: { dsh: manifest.engines?.dsh },
   })), 'https://validation.invalid/index.json');
+  for (const lang of ['zh', 'en']) {
+    check(index.plugins[0]?.description?.[lang] === display.description[lang], 'Index dropped license summary in ' + lang);
+  }
   let publicNpm;
   if (values.online) {
     const response = await fetch(`${registry}${encodeURIComponent(manifest.name)}`, { redirect: 'error', signal: AbortSignal.timeout(30000) });
@@ -92,7 +107,9 @@ try {
       warnings.push('HTTP 404 is an availability observation, not a reservation or a guarantee that npm will accept the name.');
     }
   }
-  console.log(JSON.stringify({ ready: errors.length === 0, package: `${manifest.name}@${manifest.version}`, pack: packSummary, publicNpm, errors, warnings }, null, 2));
+  console.log(JSON.stringify({ ready: errors.length === 0, scope: 'package-and-index-validation', license,
+    ...(license.status === 'DRAFT' && { approvedForDistribution: false }), parser: parser.version,
+    package: `${manifest.name}@${manifest.version}`, pack: packSummary, publicNpm, errors, warnings }, null, 2));
   process.exitCode = errors.length ? 1 : 0;
 } catch (error) {
   console.error(error.message);

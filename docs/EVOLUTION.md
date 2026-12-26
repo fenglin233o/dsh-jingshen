@@ -2,6 +2,13 @@
 
 0.5 的升级入口是管理员在宿主外独立运行的 `scripts/evolve.mjs`。普通模型调用没有切换整个安装的工具。只在已获授权的离线目录操作。本文的示例路径均为实验目录。
 
+## 从 0.5.1 到 0.5.2
+
+目标是官方 0.4.0-rc.1。先停机，复制独立的旧宿主依赖树、插件目录、整个 `DSH_HOME`（含 profile、会话、工作区、计划和凭据）、外部状态目录、个人改造和相关启动配置。在权限受控的隔离副本试装。旧版 0.5.1 使用 0.3.0-rc.5。不要让两个进程同时操作一份数据。目录内的绝对路径、符号链接、外部工作区与外部收件渠道要分别检查，避免演练继续访问生产数据。
+
+目标宿主会迁移工作区与计划存储。以实装演练为例，v2 迁至 v3，新会话目标从目录变为工作区标识。授权后用对应宿主的 `dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.2.tgz` 替换同一 profile 内的包。检查登录、工作区、计划、原始记录、下游记忆、权限和重启。回退时先停机，另存升级后的所有目录，再成套换回原宿主、插件、配置、家目录与状态目录并核对。单独降级 npm 包会把旧程序指向新版格式。升级后新增的资料留在另存副本，不能自动并回。证据与命令见[版本验收](ACCEPTANCE-0.5.2.md)。
+
+
 ## 从 0.5.0 到 0.5.1
 
 继续使用官方 0.3.0-rc.5，保留既有 `DSH_HOME`、`stateDir`、个人改造和启动方式。此补丁不改记忆数据格式。先停止写入并制作独立备份，在副本试装，确认旧会话、记忆依据和纠正历史、实践、意向与权限仍在。已有 profile 禁止重新套用默认配置。按原分发方式更新插件，再重启宿主并刷新浏览器，以免继续使用旧的绝对路径客户端。
@@ -36,7 +43,7 @@
     "live": "/lab/instance/harness",
     "upstream": "/lab/official/dsh-new",
     "baselineRef": "npm @deepseek-ai/dsh@0.2.2-rc.5",
-    "upstreamRef": "npm @deepseek-ai/dsh@0.3.0-rc.5",
+    "upstreamRef": "npm @deepseek-ai/dsh@0.4.0-rc.1",
     "versionFile": "node_modules/@deepseek-ai/dsh/package.json"
   },
   "spirit": {
@@ -44,7 +51,7 @@
     "live": "/lab/instance/spirit",
     "upstream": "/lab/build/spirit-new",
     "baselineRef": "v0.4.6",
-    "upstreamRef": "0.5.1 local candidate",
+    "upstreamRef": "0.5.2 local candidate",
     "ports": "/lab/reviewed/spirit",
     "decisions": []
   }
@@ -132,13 +139,13 @@ node /lab/run-2/recover.mjs restore /lab/run-2 /lab/separate-copy
 
 ```sh
 npm install --prefix /lab/old --save-exact @deepseek-ai/dsh@0.2.2-rc.5
-npm install --prefix /lab/new --save-exact @deepseek-ai/dsh@0.3.0-rc.5
+npm install --prefix /lab/new --save-exact @deepseek-ai/dsh@0.4.0-rc.1
 mkdir /lab/v046
 git archive v0.4.6 | tar -x -C /lab/v046
 npm ci
 npm run build
 mkdir /lab/new-spirit
-tar -xzf /lab/dsh-jingshen-0.5.1.tgz -C /lab/new-spirit
+tar -xzf /lab/dsh-jingshen-0.5.2.tgz -C /lab/new-spirit
 node tests/evolution-runtime.mjs /lab/old /lab/new /lab/v046 /lab/isolated-run /lab/new-spirit/package
 ```
 

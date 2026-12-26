@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * Chromium + the installed 0.3.0-rc.5 Web host. Use synthetic camera and video inputs only.
+ * Chromium + the installed 0.4.0-rc.1 Web host. Use synthetic camera and video inputs only.
  * Supply two different WebM clips (at least 20s each) and a Y4M camera.
  * The model is a protocol fixture with a non-routable .invalid catalog address.
  * Actual pi-ai serialization is tested separately in voice-harness-browser-smoke.mjs.
- * node tests/vision-browser-smoke.mjs --runtime /path/to/rc5 --video /path/to/scenes.webm \
+ * node tests/vision-browser-smoke.mjs --runtime /path/to/rc1 --video /path/to/scenes.webm \
  *   --second-video /path/to/reversed-scenes.webm --camera /path/to/scenes.y4m \
  *   --playwright /path/to/node_modules/playwright-core
  */
@@ -38,7 +38,7 @@ assert(chromium, 'Use --playwright to point to an installed playwright-core pack
 const runtime = resolve(args.get('runtime'))
 const packageSource = resolve(args.get('package') ?? join(here, '..'))
 const runtimeVersion = JSON.parse(readFileSync(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'))).version
-assert.equal(runtimeVersion, '0.3.0-rc.5')
+assert.equal(runtimeVersion, '0.4.0-rc.1')
 assert(existsSync(join(packageSource, 'lib/index.js')), 'Build Spirit before running this smoke test')
 const scratch = mkdtempSync(join(resolve(args.get('scratch-root') ?? tmpdir()), 'spirit-vision-'))
 const sha256 = value => createHash('sha256').update(value).digest('hex')
@@ -47,7 +47,7 @@ const token = randomBytes(32).toString('hex')
 const state = join(scratch, 'state'), address = join(scratch, 'address.json'), snapshot = join(scratch, 'package')
 const home = join(scratch, 'home'), profile = join(home, 'profiles', 'spirit-vision')
 for (const directory of [state, join(snapshot, 'node_modules')]) mkdirSync(directory, { recursive: true })
-for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'src', 'upstream', 'scripts', 'marketplace', 'media']) {
+for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'kernel', 'src', 'upstream', 'scripts', 'marketplace', 'media']) {
   cpSync(join(packageSource, entry), join(snapshot, entry), { recursive: true })
 }
 // Read only the fixture modules and dependencies in this isolated snapshot.
@@ -156,7 +156,7 @@ try {
   page.on('pageerror', error => browserErrors.push(String(error)))
   page.on('console', entry => { if (entry.type() === 'error') browserErrors.push(entry.text()) })
   let servedClientSha256
-  // rc.5 concatenates each package-local client unchanged except for trailing source directives.
+  // 0.4.0-rc.1 concatenates each package-local client unchanged except for trailing source directives.
   const expectedClient = readFileSync(join(snapshot, 'lib/client.js'), 'utf8')
     .replace(/(?:\r?\n)?\/\/# sourceURL=[^\r\n]*(?:\r?\n)?$/, '')
     .replace(/(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*(?:\r?\n)?$/, '')

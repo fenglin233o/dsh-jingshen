@@ -72,7 +72,8 @@
     "src/sources/registry.ts"
   ],
   "changes": {
-    "src/app/resources.ts": "Adapted removed sessionController.inspect to 0.2.2-rc.3 paginated reads; moved model reads to modelController.catalog for 0.3.0-rc.5. Retained core/Store/Effects algorithm unchanged.",
+    "src/app/delivery.ts": "Merge the upstream message source declaration into dsh-llm/types for 0.4.0-rc.1.",
+    "src/app/resources.ts": "Use the native sessionController.events page in 0.4.0-rc.1. Adapted removed sessionController.inspect to 0.2.2-rc.3 paginated reads; moved model reads to modelController.catalog for 0.3.0-rc.5. Retained core/Store/Effects algorithm unchanged.",
     "src/infra/paths.ts": "Resolve retained migration assets from the self-contained dsh-jingshen package (and legacy dsh-spirit) in source and compiled installs.",
     "src/deployment.ts": "Explicit schema type annotation for portable declaration generation with current Schemastery; runtime behavior unchanged."
   },

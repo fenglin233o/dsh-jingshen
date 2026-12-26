@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Store } from '../upstream/src/app/store.ts'
 import { Recollection, readMemory, type Meaning } from './recollection.ts'
+import { installProjectionLog, projectionChanges, readSnapshot, type ProjectionStamp } from './projection-log.ts'
 import type { TurnReference } from './continuity.ts'
 
 const text = z.string().trim().min(1).max(8000)
@@ -85,17 +86,25 @@ const workingSource = (source: RequestSource) => ({ ...source, text: excerpt(sou
   ...(source.kind === 'self' ? { reason: excerpt(source.reason, 600) } : {}) })
 /** Uses the upstream transaction boundary: a report and its experience commit or roll back together. */
 export class ExperienceBook extends Recollection {
-  constructor(store: Store, readonly maxRevisions = Number.POSITIVE_INFINITY) {
-    super(store)
+  constructor(store: Pick<Store, 'db' | 'atomic'>, readonly maxRevisions = Number.POSITIVE_INFINITY, options: { readOnly?: boolean } = {}) {
+    super(store, options)
+    if (options.readOnly) return
     store.db.exec(`CREATE TABLE IF NOT EXISTS spirit_experience (id TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS spirit_reflection (id TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS spirit_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS spirit_reflection_ticket ON spirit_reflection(value->>'$.ticketId');`)
+      CREATE INDEX IF NOT EXISTS spirit_reflection_ticket ON spirit_reflection(value->>'$.ticketId');
+      CREATE INDEX IF NOT EXISTS spirit_memory_source ON spirit_memory(
+        value->>'$.ticketId',coalesce(value->>'$.provenance.reference',value->>'$.claimId'),coalesce(value->>'$.provenance.sessionId','')
+      ) WHERE value->>'$.state' NOT IN ('forgotten','superseded','rejected');`)
+    installProjectionLog(store.db)
   }
   private load(id: string): Experience {
     const row = this.store.db.prepare('SELECT value FROM spirit_experience WHERE id=?').get(id)
     if (!row) throw new Error('没有找到这个任务的经验记录')
-    const value = JSON.parse(String(row.value)) as Experience
+    return this.decodeExperience(String(row.value))
+  }
+  private decodeExperience(raw: string): Experience {
+    const value = JSON.parse(raw) as Experience
     // Legacy records remain readable, and no past model message becomes a user confirmation.
     value.source ??= { kind: 'owner', sessionId: value.ownerSession, id: value.requestId, text: value.evidence.find(item => item.id === 'request')?.content ?? '' }
     value.latestSource ??= value.source
@@ -110,16 +119,54 @@ export class ExperienceBook extends Recollection {
     return row?.source ? JSON.parse(String(row.source)) as RequestSource : this.load(id).latestSource
   }
   get(id: string): Experience {
-    const value = this.load(id)
-    value.reflections = this.reflections(id)
-    return value
+    return readSnapshot(this.store.db, () => {
+      const value = this.load(id)
+      value.reflections = this.reflections(id)
+      return value
+    })
   }
-  /** Bounded working view; complete, unmodified evidence and history remain separately addressable. */
+  /** The archive already reads every reflection in row order. Join that same
+   * snapshot to the requested tickets without issuing two queries per ticket. */
+  archivedExperiences(ids: string[], reflections: Reflection[]): Experience[] {
+    if (!ids.length) return []
+    const tasks = new Map<string, Experience>()
+    const rows = this.store.db.prepare('SELECT id,value FROM spirit_experience WHERE id IN (SELECT value FROM json_each(?))')
+    for (const row of rows.iterate(JSON.stringify(ids))) tasks.set(String(row.id), this.decodeExperience(String(row.value)))
+    for (const item of reflections) if (item.ticketId) tasks.get(item.ticketId)?.reflections.push(item)
+    return ids.map(id => {
+      const task = tasks.get(id)
+      if (!task) throw new Error('没有找到这个任务的经验记录')
+      return task
+    })
+  }
+  private contextStamp?: ProjectionStamp
+  private readonly contexts = new Map<string, ReturnType<ExperienceBook['taskContext']>>()
+  /** Reuse only bounded views. Journal entries have their own lifetime, so
+   * read the latest four directly in this same snapshot, without a COUNT. */
   context(id: string) {
+    return readSnapshot(this.store.db, () => {
+      const { stamp, changes } = projectionChanges(this.store.db, this.contextStamp)
+      if (!changes) this.contexts.clear()
+      else for (const key of changes.get('experience') ?? []) this.contexts.delete(key)
+      this.contextStamp = stamp
+      let context = this.contexts.get(id)
+      if (!context) {
+        context = this.taskContext(id)
+        if (this.contexts.size >= 16) this.contexts.delete(this.contexts.keys().next().value!)
+        this.contexts.set(id, context)
+      }
+      const reflections = this.store.db.prepare("SELECT value FROM spirit_reflection WHERE value->>'$.ticketId'=? ORDER BY rowid DESC LIMIT 4")
+        .all(id).reverse().map(row => {
+          const item = JSON.parse(String(row.value)) as Reflection
+          return { id: item.id, at: item.at, new: excerpt(item.new, 400),
+            reason: item.reason && excerpt(item.reason, 250), provenance: item.provenance }
+        })
+      return { ...structuredClone(context), reflections }
+    })
+  }
+  private taskContext(id: string) {
     const value = this.load(id), current = value.frames.at(-1), examination = value.examinations.at(-1)
     const criteria = (current?.criteria ?? value.criteria).map(item => ({ ...item, text: excerpt(item.text, 240) }))
-    const reflections = this.reflectionPage(0, 4, id).items.reverse().map(item => ({ id: item.id, at: item.at, new: excerpt(item.new, 400),
-      reason: item.reason && excerpt(item.reason, 250), provenance: item.provenance }))
     const transition = current?.transition
     return { ticketId: id, round: value.round, source: workingSource(value.source), latestSource: workingSource(value.latestSource), parentTicketId: value.parentTicketId,
       criteria, current: current && { number: current.number, at: current.at, object: excerpt(current.object, 1100), limits: excerpt(current.limits, 600),
@@ -133,7 +180,7 @@ export class ExperienceBook extends Recollection {
         checks: examination.checks.map(item => ({ criterionId: item.criterionId, outcome: item.outcome })),
         contradictionCount: examination.contradictions.length + examination.criterionContradictions.length },
       result: value.result && { ...value.result, text: excerpt(value.result.text, 1600), limits: excerpt(value.result.limits, 400), check: excerpt(value.result.check, 400) },
-      reflections, recovery: value.recovery && { ...value.recovery, instruction: excerpt(value.recovery.instruction, 600) },
+      recovery: value.recovery && { ...value.recovery, instruction: excerpt(value.recovery.instruction, 600) },
       totalEvidence: value.evidence.length, totalFrames: value.frames.length, totalResults: value.results.length,
       readMore: '这是工作视图，部分长文本截短；可用 jingshen_read 的 evidenceId、frame、resultRound 或 action=reflections 读取原记录。' }
   }
@@ -154,18 +201,21 @@ export class ExperienceBook extends Recollection {
     this.save(value); return value
   }
   evidence(ticketId: string, input: unknown): Evidence {
-    const parsed = EvidenceInput.parse(input), value = this.get(ticketId)
+    const parsed = EvidenceInput.parse(input), value = this.load(ticketId)
     const existing = value.evidence.find(item => item.kind === parsed.kind && item.reference === parsed.reference && item.content === parsed.content)
     if (existing) return existing
     const evidence = { ...parsed, id: randomUUID(), at: stamp() }
     value.evidence.push(evidence); this.save(value); return evidence
   }
   userEvidence(ticketId: string, requestId: string, content: string, sessionId?: string): void {
-    const value = this.get(ticketId)
-    this.requestEvidence(ticketId, { kind: 'owner', sessionId: sessionId ?? value.ownerSession, id: requestId, text: content })
+    const value = this.load(ticketId)
+    this.addRequest(value, { kind: 'owner', sessionId: sessionId ?? value.ownerSession, id: requestId, text: content })
   }
   requestEvidence(ticketId: string, source: RequestSource): void {
-    const value = this.get(ticketId), kind = source.kind === 'owner' ? 'user' : 'initiative'
+    this.addRequest(this.load(ticketId), source)
+  }
+  private addRequest(value: Experience, source: RequestSource) {
+    const kind = source.kind === 'owner' ? 'user' : 'initiative'
     if (value.evidence.some(item => item.reference === source.id && item.kind === kind)) return
     const at = stamp()
     value.evidence.push({ id: randomUUID(), kind, reference: source.id, content: source.text, source, at })
@@ -176,19 +226,25 @@ export class ExperienceBook extends Recollection {
     this.save(value)
   }
   recovery(ticketId: string, sessionId: string, instruction: string): void {
-    const value = this.get(ticketId)
+    const value = this.load(ticketId)
     value.recovery = { at: stamp(), sessionId, instruction }
     this.save(value)
   }
   private references(value: Experience, refs: string[], grounded = false): void {
     if (!unique(refs)) throw new Error('证据引用不能重复')
-    for (const id of refs) if (!value.evidence.some(item => item.id === id)) throw new Error(`未知证据：${id}`)
-    if (grounded && !refs.some(id => { const kind = value.evidence.find(item => item.id === id)?.kind; return kind !== 'inference' && kind !== 'initiative' })) {
+    const remaining = new Set(refs)
+    let observed = false
+    for (const item of value.evidence) {
+      if (!remaining.size) break
+      if (remaining.delete(item.id) && item.kind !== 'inference' && item.kind !== 'initiative') observed = true
+    }
+    if (remaining.size) throw new Error(`未知证据：${remaining.values().next().value}`)
+    if (grounded && !observed) {
       throw new Error('需要观察、用户陈述或工具/成果记录；推断不能独自证明任务完成或矛盾')
     }
   }
   frame(ticketId: string, input: unknown): Frame {
-    const parsed = FrameInput.parse(input), value = this.get(ticketId)
+    const parsed = FrameInput.parse(input), value = this.load(ticketId)
     if (value.frames.length) throw new Error('已有理解形态；可使用修订工具或反思记录补充、限定现有理解')
     for (const claim of parsed.claims) this.references(value, claim.evidenceIds)
     const frame: Frame = { number: 1, object: parsed.object, criteria: value.criteria, limits: parsed.limits, at: stamp(),
@@ -196,7 +252,7 @@ export class ExperienceBook extends Recollection {
     value.frames.push(frame); this.save(value); return frame
   }
   examine(ticketId: string, input: unknown): Examination {
-    const parsed = ExaminationInput.parse(input), value = this.get(ticketId), frame = value.frames.at(-1)
+    const parsed = ExaminationInput.parse(input), value = this.load(ticketId), frame = value.frames.at(-1)
     if (!frame || frame.number !== parsed.frame) throw new Error('只能检验当前的理解形态')
     const checked = parsed.checks.map(item => item.criterionId)
     if (!unique(checked) || checked.length !== frame.criteria.length || frame.criteria.some(item => !checked.includes(item.id))) {
@@ -221,7 +277,7 @@ export class ExperienceBook extends Recollection {
     return this.store.atomic(() => this.reviseFrame(ticketId, input, source))
   }
   private reviseFrame(ticketId: string, input: unknown, source?: ConversationSource): Frame {
-    const parsed = RevisionInput.parse(input), value = this.get(ticketId), previous = value.frames.at(-1), exam = value.examinations.at(-1)
+    const parsed = RevisionInput.parse(input), value = this.load(ticketId), previous = value.frames.at(-1), exam = value.examinations.at(-1)
     if (!previous || previous.number !== parsed.frame || exam?.frame !== previous.number || exam.round !== value.round) throw new Error('结构化修订需要当前形态的检验；普通细化可使用反思记录')
     if (Number.isFinite(this.maxRevisions) && value.frames.length > this.maxRevisions) throw new Error('已达到配置的结构化修订上限；可调整资源配置，历史记录不会被删除')
     const partition = [...parsed.negated, ...parsed.preserved]
@@ -266,7 +322,7 @@ export class ExperienceBook extends Recollection {
     return frame
   }
   complete(ticketId: string, result: string, limits = '', evidenceIds: string[] = [], check = '', turn?: TurnReference): void {
-    const value = this.get(ticketId), frame = value.frames.at(-1)
+    const value = this.load(ticketId), frame = value.frames.at(-1)
     this.references(value, evidenceIds)
     const completion: Completion = { text: z.string().trim().min(1).max(12000).parse(result), limits: note.parse(limits), evidenceIds: [...evidenceIds], check: note.parse(check),
       ...(frame ? { frame: frame.number } : {}), round: value.round, at: stamp(), ...(turn ? { turn } : {}) }
@@ -274,7 +330,7 @@ export class ExperienceBook extends Recollection {
     this.save(value)
   }
   reflect(ticketId: string | undefined, input: unknown, source?: ConversationSource): Reflection {
-    const parsed = ReflectionInput.parse(input), value = ticketId ? this.get(ticketId) : undefined
+    const parsed = ReflectionInput.parse(input), value = ticketId ? this.load(ticketId) : undefined
     if (value) this.references(value, parsed.evidenceIds)
     else if (parsed.evidenceIds.length) throw new Error('全局反思请使用 source 引用原材料；evidenceIds 需要任务记录')
     const reference = source?.id ?? value?.latestSource.id
@@ -317,7 +373,7 @@ export class ExperienceBook extends Recollection {
   rememberGlobal(input: unknown, source: ConversationSource): Memory { return this.recordMemory(undefined, input, source) }
   private recordMemory(ticketId: string | undefined, input: unknown, source?: ConversationSource): Memory {
     return this.store.atomic(() => {
-      const parsed = MemoryInput.parse(input), value = ticketId ? this.get(ticketId) : undefined
+      const parsed = MemoryInput.parse(input), value = ticketId ? this.load(ticketId) : undefined
       const claim = parsed.claimId ? value?.frames.at(-1)?.claims.find(item => item.id === parsed.claimId) : undefined
       if (parsed.claimId && !claim) throw new Error('判断不存在于当前任务形态')
       const evidenceIds = parsed.evidenceIds ?? claim?.evidenceIds ?? []

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, writeFileSync } from 'node:fs'
 
-export const inject = ['connection','connection.authentication']
+export const inject = ['connection','connection:authentication']
 export function apply(ctx) {
   const { SPIRIT_TEST_TOKEN:secret, SPIRIT_TEST_ADDRESS_FILE:file, SPIRIT_TEST_WIRE:wire } = process.env
   assert(secret && file && wire && process.env.DSH_HOME)

@@ -66,7 +66,7 @@ export function ownerRoute(ctx: Context, path: string, handle: Handler) {
       revoke()
       return false
     }
-    // In rc.5 socket retention can outlive the expiry of its browser credential.
+    // In 0.4.0-rc.1 socket retention can outlive the expiry of its browser credential.
     const timer = setInterval(current, 1500)
     timer.unref()
     const finish = () => {

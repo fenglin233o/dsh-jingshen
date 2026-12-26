@@ -11,6 +11,7 @@ import type { VoiceService } from './voice-service.ts'
 
 export interface SpiritHttpRuntime {
   snapshot(): Promise<unknown> | unknown
+  records?(known?: string): Promise<{ stamp: string; status: unknown; bytes?: Uint8Array }>
   permissions(mode: AccessMode): Promise<unknown>
   control(action: 'pause' | 'resume' | 'stop' | 'recover'): Promise<unknown>
   chat(input: { after?: number; before?: number; limit: number }): Promise<unknown> | unknown
@@ -45,6 +46,29 @@ export function registerHttp(ctx: Context, service: PersonalService, mainId: str
       if (access.current()) json(res, status, data)
     }
     const url = new URL(req.url ?? '/', 'http://localhost'), path = url.pathname
+    const state = async (download = false, conditional = false) => {
+      const envelope = { format: 'spirit-export-v2', at: new Date().toISOString(), mainId }
+      if (!runtime.records) {
+        const value = await runtime.snapshot()
+        return reply(200, download ? { ...envelope, state: value } : value)
+      }
+      const known = conditional && req.headers['x-spirit-view']
+      const { stamp, status, bytes } = await runtime.records(typeof known === 'string' ? known : undefined)
+      if (!access.current()) return
+      if (!bytes) {
+        if (!known || known !== stamp) throw new Error('记录版本已变化，请刷新')
+        return reply(200, { ...status as object, viewVersion: stamp, unchanged: true })
+      }
+      // Both parts are JSON objects encoded by us. Only remove their outer
+      // braces, never interpolate a record as a header, a path or raw code.
+      if (bytes[0] !== 123 || bytes.at(-1) !== 125) throw new Error('记录编码失败')
+      const live = JSON.stringify({ ...status as object, viewVersion: stamp })
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+      if (download) res.write(JSON.stringify(envelope).slice(0, -1) + ',"state":')
+      res.write(live.slice(0, -1) + ',')
+      res.write(bytes.subarray(1))
+      res.end(download ? '}' : '')
+    }
     const read = async (limit?: number) => {
       const input = await body(req, limit)
       if (!access.current()) throw new Error('登录已失效')
@@ -73,15 +97,21 @@ export function registerHttp(ctx: Context, service: PersonalService, mainId: str
         reply(200, runtime.mediation(id, messageId)); return
       }
       if (req.method === 'GET' && path === '/personal-spirit/api/state') {
-        reply(200, await runtime.snapshot()); return
+        await state(false, true); return
       }
       if (req.method === 'POST' && path === '/personal-spirit/api/permissions') {
         const input = z.object({ mode: z.enum(['ask', 'full']) }).strict().parse(await read())
-        reply(200, await runtime.permissions(input.mode)); return
+        const result = await runtime.permissions(input.mode)
+        if (result === undefined) await state()
+        else reply(200, result)
+        return
       }
       if (req.method === 'POST' && path === '/personal-spirit/api/control') {
         const input = z.object({ action: z.enum(['pause', 'resume', 'stop', 'recover']) }).strict().parse(await read())
-        reply(200, await runtime.control(input.action)); return
+        const result = await runtime.control(input.action)
+        if (result === undefined) await state()
+        else reply(200, result)
+        return
       }
       if (req.method === 'POST' && path === '/personal-spirit/api/memory') {
         const input = z.object({ id: z.string(), action: z.enum(['accept', 'reject', 'forget', 'correct']),
@@ -95,7 +125,7 @@ export function registerHttp(ctx: Context, service: PersonalService, mainId: str
       }
       if (req.method === 'GET' && path === '/personal-spirit/api/export') {
         res.setHeader('content-disposition', 'attachment; filename="spirit.json"')
-        reply(200, { format: 'spirit-export-v2', at: new Date().toISOString(), mainId, state: await runtime.snapshot() }); return
+        await state(true); return
       }
       reply(404, { error: '接口不存在' })
     } catch (error) { reply(400, { error: error instanceof Error ? error.message : String(error) }) }

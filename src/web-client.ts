@@ -1,4 +1,4 @@
-/** rc.5 serves its index with <base href="./">. A prefix belongs to the
+/** 0.4.0-rc.1 serves its index with <base href="./">. A prefix belongs to the
  * document, not the listener. Never send state or a recording to another origin. */
 export function spiritPath(path: string): string {
   if (!path.startsWith('/personal-spirit/')) throw new Error('精神资源地址无效')

@@ -71,7 +71,7 @@ export class NativeVoiceTurns {
   private cancel(agent: Agent, turn: Turn): void {
     if (this.current(agent) !== turn) return
     agent.cancel({ kind: 'hook', reason: '本人开口打断通话回复' }, { keepInbox: true })
-    // rc.5 parks existing unclaimed inputs on cancellation. A later owner
+    // 0.4.0-rc.1 parks existing unclaimed inputs on cancellation. A later owner
     // message may already be queued when the interruption request arrives.
     if (!agent.inbox.nextTurn.some(message => message.source.kind === 'user' && !Object.hasOwn(message.source, 'principal'))) return
     void agent.whenIdle().then(() => {

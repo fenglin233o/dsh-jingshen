@@ -5,7 +5,7 @@ import { freezeMessage, MessageId, type ContextFormed, type UserMessage } from '
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'dsh-superagent': { kind: 'dsh-superagent' } & ContextFormed
   }
