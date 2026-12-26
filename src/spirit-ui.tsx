@@ -3,16 +3,18 @@ import {
   type CSSProperties, type KeyboardEvent, type ReactNode,
 } from 'react'
 import { SpiritFish, fishCss, type FishActivity, type FishMood } from './fish.tsx'
+import { useExpressions } from './expression-client.ts'
+import { choreography, type ExpressionFeed, type ExpressionKind } from './expression-protocol.ts'
 import { MediaIcon } from './media-icons.tsx'
 import { VisionControls } from './vision-client.tsx'
 import { VoiceCall, type VoiceCallState } from './voice-client.tsx'
 import css from './spirit-ui.css?raw'
 
 type ActivityKind = 'idle' | 'thinking' | 'working' | 'observing' | 'phone' | 'sleep' | 'paused' | 'stopped'
-type ExpressionKind = 'smile' | 'wave' | 'thoughtful' | 'excited' | 'sad' | 'neutral'
 type Presence = {
   activity: { kind: ActivityKind; sessionId?: string; label?: string; until?: string; media?: { kind: 'audio' | 'video' | 'camera' | 'image'; state: 'playing' | 'observing' } }
   expression?: { kind: ExpressionKind; until: string }
+  expressions?: ExpressionFeed
 }
 export type SpiritMessage = {
   cursor: number
@@ -32,13 +34,13 @@ type ChatPage = {
 }
 type WindowMode = 'closed' | 'chat' | 'phone' | 'manage' | 'model'
 type ChatFailure = { status?: number; message: string }
-type PublicationGesture = { duration: number; mood?: FishMood }
+type PublicationGesture = { duration: number }
 
 const activityLabels: Record<ActivityKind, string> = {
   idle: '在线', thinking: '在思考', working: '工作中', observing: '在看画面', phone: '通话中', sleep: '休息中', paused: '已暂停', stopped: '已停止',
 }
 const expressionMoods: Partial<Record<ExpressionKind, FishMood>> = {
-  smile: 'smile', wave: 'warm', thoughtful: 'curious', excited: 'surprise', sad: 'sad',
+  smile: 'smile', wave: 'smile', thoughtful: 'curious', excited: 'surprise', sad: 'sad',
 }
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
 const timeFormatter = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' })
@@ -126,6 +128,15 @@ function useSpiritChat(open: boolean) {
   }, [])
   const refresh = useCallback(() => setCycle(value => value + 1), [])
   useEffect(() => {
+    const visible = () => { if (!document.hidden) refresh() }
+    document.addEventListener('visibilitychange', visible)
+    window.addEventListener('online', refresh)
+    return () => {
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('online', refresh)
+    }
+  }, [refresh])
+  useEffect(() => {
     const controller = new AbortController()
     let timer: number | undefined
     const read = async () => {
@@ -142,11 +153,7 @@ function useSpiritChat(open: boolean) {
         setData(next)
         setError(undefined)
         const published = sameSession && value.messages.findLast(row => row.author === 'spirit' && row.cursor > current.cursor)
-        if (published) {
-          const expression = value.presence.expression
-          setPublication({ duration: Math.max(700, Math.min(2400, published.text.length * 30)),
-            mood: expression && Date.parse(expression.until) > Date.now() ? expressionMoods[expression.kind] : undefined })
-        }
+        if (published) setPublication({ duration: Math.max(700, Math.min(2400, published.text.length * 30)) })
         if (seen.current?.sessionId !== value.mainId) {
           // The first mount on a device starts from the existing transcript. Subsequent
           // visits after a recorded read still show messages received while away.
@@ -227,10 +234,13 @@ function fishActivity(presence: Presence | undefined): FishActivity {
   if (activity?.media?.kind === 'video' && activity.media.state === 'playing') return 'video'
   if (activity?.media?.state === 'observing') return 'observing'
   switch (activity?.kind) {
-    case 'thinking':
+    case 'thinking': return 'thinking'
     case 'working': return 'working'
     case 'observing': return 'observing'
     case 'sleep': return 'sleep'
+    case 'paused': return 'paused'
+    case 'stopped': return 'stopped'
+    case 'idle': return activity.until ? 'resting' : 'idle'
     default: return 'idle'
   }
 }
@@ -320,16 +330,17 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
   const canSend = !!data && !error && !paused
   const media = data?.presence.activity.media
   const watchingVideo = watching || media?.kind === 'video' && media.state === 'playing'
+  const activity = error ? 'idle' : watchingVideo && !paused ? 'video' : fishActivity(data?.presence)
   const status = error ? isAuthorized(error) ? '连接中断' : '需要授权'
-    : watchingVideo && !paused ? '在看视频' : kind ? activityLabels[kind] : '正在连接'
-  const detail = data?.presence.activity.label
-  const activity = watchingVideo && !paused ? 'video' : fishActivity(data?.presence)
-  const expression = data?.presence.expression
+    : activity === 'video' ? '在看视频' : activity === 'resting' ? '发呆中' : kind ? activityLabels[kind] : '正在连接'
+  const detail = error ? undefined : data?.presence.activity.label
+  const action = useExpressions(root, data?.mainId, paused ? undefined : data?.presence.expressions, spiritRequest, refresh)
+  const expression = !data?.presence.expressions && data?.presence.expression
   const isPhone = mode === 'phone'
   const callInProgress = call?.phase === 'connecting' || call?.connected === true
-  const onCall = isPhone && call?.connected === true && !paused
-  const currentMood = expression && Date.parse(expression.until) > Date.now() ? expressionMoods[expression.kind] : undefined
-  const mood = !isPhone && gesture ? gesture.mood : currentMood
+  const onCall = isPhone && call?.connected === true && !paused && !error
+  const mood = expression && Date.parse(expression.until) > Date.now() ? expressionMoods[expression.kind] : undefined
+  const speaking = !paused && !error && (isPhone ? onCall && !!call?.speaking : !!gesture)
   const showChat = mode === 'chat' && !isPhone
   const lastCursor = data?.cursor
 
@@ -451,10 +462,14 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
   return <div className="jingshen-dock" ref={root} data-active-call={isPhone || undefined}
     style={{ '--jingshen-work-left': `${left}px`, '--jingshen-work-right': `${right}px` } as CSSProperties}>
     <style>{css}{fishCss}</style>
+    <span className="jingshen-gesture-announcement" role="status" aria-live="polite">
+      {action && <span key={action.id}>小肥鱼{choreography[action.kind][0]}</span>}
+    </span>
     <button type="button" ref={launcher} className="jingshen-launcher" hidden={hideLauncher}
       aria-label={showing ? '缩小精神通讯' : ['打开精神通讯', ...notifications].join('，')}
       title={detail || status} aria-expanded={showing} aria-controls={showing ? id : undefined} tabIndex={showing ? -1 : 0} onClick={showing ? close : reveal}>
-      <SpiritFish activity={activity} mood={mood ?? null} speaking={isPhone ? call?.speaking : !!gesture} onCall={onCall} />
+      <SpiritFish activity={activity} mood={mood} action={action} speaking={speaking} onCall={onCall} />
+      {!showing && action && activity !== 'idle' && <span className="jingshen-action-state" aria-hidden="true">{status}</span>}
       <span className="jingshen-launcher-marker" data-status={error ? 'error' : kind} aria-hidden="true">
         {unread && !showing ? Math.min(unread, 99) : <span />}
       </span>
@@ -465,7 +480,8 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
       <header className="jingshen-header">
         {mode !== 'chat' && mode !== 'closed' ? <button type="button" className="jingshen-icon"
           aria-label="返回通讯" title="返回通讯" onClick={returnToChat}><Icon name="arrow" /></button>
-          : <div className="jingshen-header-avatar"><SpiritFish variant="portrait" activity={activity} mood={mood ?? null} /></div>}
+          : <div className="jingshen-header-avatar"><SpiritFish variant="portrait" activity={activity} mood={mood}
+            action={action} speaking={speaking} /></div>}
         <div className="jingshen-header-text">
           <h1 ref={dialogTitle} id={`${id}-title`} tabIndex={-1}>
             {isPhone ? '语音通话' : mode === 'manage' ? '管理精神' : mode === 'model' ? '会话模型' : '精神'}
@@ -495,8 +511,8 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
       </header>
       <div className="jingshen-window-main">
         {isPhone ? <div className="jingshen-call-scene">
-          <div className="jingshen-call-orbit"><SpiritFish activity={watchingVideo ? 'video' : 'idle'} mood={mood ?? null}
-            onCall={onCall} speaking={call?.speaking} /></div>
+          <div className="jingshen-call-orbit"><SpiritFish activity={activity === 'video' ? 'video' : 'idle'} mood={mood}
+            action={action} onCall={onCall} listening={onCall && call?.phase === 'listening'} speaking={speaking} /></div>
           <VoiceCall active={!!data && !paused && !error} optionsOpen={mediaPanel === 'voice'} optionsId={`${id}-voice`}
             onCallChange={setCall} saveBreezeKey={saveBreezeKey} />
         </div> : mode === 'manage' ? <div className="jingshen-management">{renderManagement(leaveForSession)}</div>

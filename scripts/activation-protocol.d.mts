@@ -1,4 +1,5 @@
 import type { ActivationDetails, ActivationPaths, ActivationReceipt, ActivationStatus, SupervisorState } from '../src/activation.ts'
+export const sourceBudget: Readonly<{ maxFiles: number; maxBytes: number; spiritBytes: number }>
 export const UUID: RegExp
 export const stamp: () => string
 export function checkedDirectory(path: string, create?: boolean): string

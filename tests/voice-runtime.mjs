@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
-export async function verifyVoiceRuntime({ origin, mainId, request, inspect, turn, scriptText, evidence, complete, poll }) {
+export async function verifyVoiceRuntime({ cookie, origin, mainId, request, inspect, turn, scriptText, evidence, complete, poll }) {
   const chat = () => request('/chat', undefined, false)
   const trace = () => request('/trace')
   const call = await request('/voice/call', {}, false)
   const path = (endpoint, extra = {}) => `/voice/${endpoint}?${new URLSearchParams({ call: call.id, ...extra })}`
   const stream = await fetch(`${origin}/personal-spirit/api${path('events')}`, {
-    headers: { 'x-personal-spirit': '1' }, signal: AbortSignal.timeout(45_000),
+    headers: { cookie, 'x-personal-spirit': '1' }, signal: AbortSignal.timeout(45_000),
   })
   assert.equal(stream.status, 200)
   const reader = stream.body.getReader()

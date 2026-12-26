@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Store } from '../upstream/src/app/store.ts'
+import { Recollection, readMemory, type Meaning } from './recollection.ts'
 import type { TurnReference } from './continuity.ts'
 
 const text = z.string().trim().min(1).max(8000)
@@ -24,7 +25,8 @@ export const ExaminationInput = z.object({
 }).strict()
 export const RevisionInput = z.object({
   frame: z.number().int().positive(), negated: ids, preserved: ids,
-  object: text, replacements: z.array(z.object({ statement: text, evidenceIds: ids.min(1) }).strict()).max(24),
+  object: text, replacements: z.array(z.object({ statement: text, evidenceIds: ids.min(1),
+    insteadOf: z.string().min(1).optional().describe('本判断具体改写的旧判断 ID。仅在有明确承接关系时提供') }).strict()).max(24),
   reason: text, limits: text,
   criterionChanges: z.array(z.object({ criterionId: text, replacement: text, reason: text }).strict()).max(24).default([]),
 }).strict()
@@ -34,7 +36,12 @@ export const ReflectionInput = z.object({
   limits: note.optional(), evidenceIds: ids.default([]), details: z.record(z.string(), z.unknown()).optional(),
 }).strict()
 export const MemoryInput = z.object({
-  kind: z.enum(['preference', 'fact', 'practice']), statement: text.optional(), claimId: z.string().min(1).optional(),
+  kind: z.enum(['preference', 'fact', 'practice', 'judgment']).default('judgment'),
+  name: z.string().trim().min(1).max(120).optional().describe('在交往中再次提到这个问题或事物的称呼。可以有不同方面，同名本身不构成推论'),
+  basis: z.array(z.string().min(1).max(300)).max(12).optional().describe('离开其中任何一条，此判断就不能成立的现行记忆 ID'),
+  materials: z.array(z.uuid()).max(24).optional().describe('实际观察的 materialId，保留外来来源，不表示认可'),
+  findings: z.array(z.uuid()).max(12).optional().describe('已检验的正例或反例 materialId。该具体发现必须仍成立'),
+  statement: text.optional(), claimId: z.string().min(1).optional(),
   evidenceIds: ids.optional(), reason: note.optional(), limits: note.optional(), replaces: z.string().min(1).optional(),
   state: z.enum(['active', 'proposed']).default('active'),
 }).strict().refine(value => !!value.statement || !!value.claimId, '需要记忆内容或已有判断的引用')
@@ -45,7 +52,7 @@ export type RequestSource = { kind: 'owner'; sessionId: string; id: string; text
 export type ConversationSource = { sessionId: string; id: string; text: string; turn?: TurnReference }
 export type Evidence = { id: string; kind: z.infer<typeof EvidenceInput>['kind'] | 'user' | 'initiative'; reference: string; content: string; at: string;
   source?: RequestSource }
-export type Claim = { id: string; statement: string; evidenceIds: string[] }
+export type Claim = { id: string; statement: string; evidenceIds: string[]; insteadOf?: string }
 export type Frame = { number: number; object: string; claims: Claim[]; criteria: { id: string; text: string }[]; limits: string; at: string;
   transition?: { negated: string[]; preserved: string[]; reason: string; examination: number;
     criterionChanges: z.infer<typeof RevisionInput>['criterionChanges'] } }
@@ -62,7 +69,8 @@ export interface Experience {
   recovery?: { at: string; sessionId: string; instruction: string };
 }
 export interface Memory {
-  id: string; kind: 'preference' | 'fact' | 'practice'; statement: string;
+  id: string; kind: 'preference' | 'fact' | 'practice' | 'judgment'; statement: string;
+  meaning?: Meaning
   ticketId: string; claimId: string; evidenceIds: string[];
   state: 'active' | 'proposed' | 'accepted' | 'rejected' | 'forgotten' | 'superseded';
   provenance: { kind: 'model' | 'owner'; reference: string; reason: string; at: string; sessionId?: string; context?: string; turn?: TurnReference };
@@ -75,23 +83,14 @@ const unique = (values: string[]) => new Set(values).size === values.length
 const excerpt = (value: string, limit: number) => value.length <= limit ? value : `${value.slice(0, limit - 1)}…`
 const workingSource = (source: RequestSource) => ({ ...source, text: excerpt(source.text, 2000),
   ...(source.kind === 'self' ? { reason: excerpt(source.reason, 600) } : {}) })
-const readMemory = (row: { value: unknown }): Memory => {
-  const memory = JSON.parse(String(row.value)) as Memory
-  memory.provenance ??= { kind: 'model', reference: memory.claimId, reason: '从任务判断提出的历史记录', at: memory.createdAt }
-  memory.ownerConfirmed ??= memory.state === 'accepted'
-  memory.limits ??= ''; memory.history ??= []
-  return memory
-}
-
 /** Uses the upstream transaction boundary: a report and its experience commit or roll back together. */
-export class ExperienceBook {
-  constructor(readonly store: Store, readonly maxRevisions = Number.POSITIVE_INFINITY) {
+export class ExperienceBook extends Recollection {
+  constructor(store: Store, readonly maxRevisions = Number.POSITIVE_INFINITY) {
+    super(store)
     store.db.exec(`CREATE TABLE IF NOT EXISTS spirit_experience (id TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS spirit_memory (id TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS spirit_reflection (id TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS spirit_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE INDEX IF NOT EXISTS spirit_reflection_ticket ON spirit_reflection(value->>'$.ticketId');
-      CREATE INDEX IF NOT EXISTS spirit_memory_usable ON spirit_memory((value->>'$.state')) WHERE value->>'$.state' IN ('active','accepted');`)
+      CREATE INDEX IF NOT EXISTS spirit_reflection_ticket ON spirit_reflection(value->>'$.ticketId');`)
   }
   private load(id: string): Experience {
     const row = this.store.db.prepare('SELECT value FROM spirit_experience WHERE id=?').get(id)
@@ -218,7 +217,10 @@ export class ExperienceBook {
     value.examinations.push(examination); delete value.result
     this.save(value); return examination
   }
-  revise(ticketId: string, input: unknown): Frame {
+  revise(ticketId: string, input: unknown, source?: ConversationSource): Frame {
+    return this.store.atomic(() => this.reviseFrame(ticketId, input, source))
+  }
+  private reviseFrame(ticketId: string, input: unknown, source?: ConversationSource): Frame {
     const parsed = RevisionInput.parse(input), value = this.get(ticketId), previous = value.frames.at(-1), exam = value.examinations.at(-1)
     if (!previous || previous.number !== parsed.frame || exam?.frame !== previous.number || exam.round !== value.round) throw new Error('结构化修订需要当前形态的检验；普通细化可使用反思记录')
     if (Number.isFinite(this.maxRevisions) && value.frames.length > this.maxRevisions) throw new Error('已达到配置的结构化修订上限；可调整资源配置，历史记录不会被删除')
@@ -226,21 +228,42 @@ export class ExperienceBook {
     if (!unique(partition) || partition.length !== previous.claims.length || previous.claims.some(item => !partition.includes(item.id))) {
       throw new Error('必须明确每个旧判断是被否定还是被保留，不能无声丢弃')
     }
-    if (parsed.negated.some(id => !exam.contradictions.some(item => item.claimId === id))) throw new Error('规定的否定须有针对该判断的具体依据')
-    if (exam.contradictions.some(item => !parsed.negated.includes(item.claimId))) throw new Error('不能保留尚未处理的矛盾判断')
+    const objections = value.examinations.filter(e => e.frame === previous.number).flatMap(e => e.contradictions)
+    if (parsed.negated.some(id => !objections.some(item => item.claimId === id))) throw new Error('规定的否定须有针对该判断的具体依据')
+    if (objections.some(item => !parsed.negated.includes(item.claimId))) throw new Error('不能保留尚未处理的矛盾判断')
     const changed = parsed.criterionChanges.map(item => item.criterionId)
     if (!unique(changed) || changed.length !== exam.criterionContradictions.length || exam.criterionContradictions.some(item => !changed.includes(item.criterionId))) {
       throw new Error('尺度修订必须逐项对应已经显露的尺度矛盾')
     }
     if (!parsed.negated.length && !changed.length) throw new Error('没有规定的否定；不需要为普通细化制造矛盾，可使用反思记录')
     if (!parsed.preserved.length && !parsed.replacements.length) throw new Error('新的形态须保有具体内容；空的否定不是发展结果')
+    const inherited = parsed.replacements.flatMap(c => c.insteadOf ? [c.insteadOf] : [])
+    if (!unique(inherited) || inherited.some(id => !parsed.negated.includes(id))) throw new Error('新判断只能明确承接本次被否定的判断，不能含混替换')
     for (const claim of parsed.replacements) this.references(value, claim.evidenceIds, true)
     const frame: Frame = { number: previous.number + 1, object: parsed.object, limits: parsed.limits, at: stamp(),
       criteria: previous.criteria.map(item => ({ ...item, text: parsed.criterionChanges.find(change => change.criterionId === item.id)?.replacement ?? item.text })),
       claims: [...previous.claims.filter(item => parsed.preserved.includes(item.id)), ...parsed.replacements.map(item => ({ ...item, id: randomUUID() }))],
       transition: { negated: parsed.negated, preserved: parsed.preserved, reason: parsed.reason, examination: exam.id, criterionChanges: parsed.criterionChanges } }
     value.frames.push(frame); delete value.result
-    this.save(value); return frame
+    this.save(value)
+    // Only follow a literal adoption of the particular judgment. A paraphrase, an
+    // owner's decision or an independently tested interpretation needs its own review.
+    for (const claim of frame.claims) {
+      if (!claim.insteadOf || !parsed.negated.includes(claim.insteadOf)) continue
+      const old = previous.claims.find(c => c.id === claim.insteadOf)!
+      const records = this.store.db.prepare(`SELECT value FROM spirit_memory WHERE value->>'$.ticketId'=? AND value->>'$.claimId'=?
+        AND value->>'$.state'='active'`).all(ticketId, old.id)
+      for (const row of records) {
+        const m = readMemory(row), ground = this.ground(m.id)
+        if (m.ownerConfirmed || m.provenance.kind !== 'model' || m.statement !== old.statement ||
+          ground.basis.length || ground.materials.length || ground.findings?.length ||
+          m.evidenceIds.length !== old.evidenceIds.length || !old.evidenceIds.every(ref => m.evidenceIds.includes(ref)) ||
+          this.memory(m.id).meaning?.cases.length || m.limits && m.limits !== previous.limits) continue
+        this.remember(ticketId, { claimId: claim.id, kind: m.kind, replaces: m.id, reason: parsed.reason, limits: frame.limits },
+          source ?? { sessionId: value.ownerSession, id: 'revision:' + claim.id, text: parsed.reason })
+      }
+    }
+    return frame
   }
   complete(ticketId: string, result: string, limits = '', evidenceIds: string[] = [], check = '', turn?: TurnReference): void {
     const value = this.get(ticketId), frame = value.frames.at(-1)
@@ -280,31 +303,9 @@ export class ExperienceBook {
     if (!row) throw new Error('反思记录不存在')
     return JSON.parse(String(row.value)) as Reflection
   }
-  memories(state?: Memory['state']): Memory[] {
-    return this.store.db.prepare("SELECT value FROM spirit_memory WHERE (? IS NULL OR value->>'$.state'=?) ORDER BY rowid DESC")
-      .all(state ?? null, state ?? null).map(row => readMemory({ value: row.value }))
-  }
-  memory(id: string): Memory {
-    const row = this.store.db.prepare('SELECT value FROM spirit_memory WHERE id=?').get(id)
-    if (!row) throw new Error('记忆不存在')
-    return readMemory({ value: row.value })
-  }
-  memoryPage(offset: number, limit: number) {
-    const where = "WHERE value->>'$.state' IS NOT 'forgotten'"
-    const total = Number(this.store.db.prepare(`SELECT count(*) AS total FROM spirit_memory ${where}`).get()?.total)
-    const items = this.store.db.prepare(`SELECT value FROM spirit_memory ${where} ORDER BY rowid DESC LIMIT ? OFFSET ?`).all(limit, offset)
-      .map(row => readMemory({ value: row.value }))
-    return { items, total }
-  }
-  workingMemories(limit: number) {
-    return this.store.db.prepare(`SELECT id, value->>'$.kind' AS kind, substr(value->>'$.statement',1,260) AS statement,
-      substr(coalesce(value->>'$.limits',''),1,240) AS limits, value->>'$.state' AS state,
-      coalesce(value->>'$.provenance.kind','model') AS source, coalesce(value->>'$.ownerConfirmed',value->>'$.state'='accepted') AS ownerConfirmed
-      FROM spirit_memory
-      WHERE value->>'$.state' IN ('active','accepted') ORDER BY rowid DESC LIMIT ?`).all(limit)
-  }
-  usableMemories(): Memory[] { return this.memories().filter(item => item.state === 'active' || item.state === 'accepted') }
   private saveMemory(memory: Memory): void {
+    // Derived validity must never be copied back to an archival row.
+    if (memory.meaning) throw new Error('不能将工作视图写回原记录')
     this.store.db.prepare('INSERT INTO spirit_memory VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(memory.id, JSON.stringify(memory))
   }
   private supersede(memory: Memory, replacementId: string): void {
@@ -320,26 +321,40 @@ export class ExperienceBook {
       const claim = parsed.claimId ? value?.frames.at(-1)?.claims.find(item => item.id === parsed.claimId) : undefined
       if (parsed.claimId && !claim) throw new Error('判断不存在于当前任务形态')
       const evidenceIds = parsed.evidenceIds ?? claim?.evidenceIds ?? []
+      if (claim?.evidenceIds.some(id => !evidenceIds.includes(id))) throw new Error('不能抹去原判断据以形成的材料')
       if (value) this.references(value, evidenceIds)
       else if (evidenceIds.length) throw new Error('全局记忆请引用会话来源；evidenceIds 需要任务记录')
       const reference = source?.id ?? value?.latestSource.id
       if (!reference) throw new Error('记忆需要可追溯的会话或任务来源')
       const statement = parsed.statement ?? claim!.statement
+      const limits = parsed.limits ?? (claim && value?.frames.at(-1)?.limits) ?? ''
+      const sessionId = source?.sessionId ?? value?.ownerSession
+      const previous = parsed.replaces ? this.rawMemory(parsed.replaces) : undefined
+      const ground = { name: parsed.name ?? (previous && previous.state !== 'forgotten' ? this.ground(previous.id).name : ''),
+        basis: parsed.basis ?? [], materials: parsed.materials ?? [], ...(parsed.findings?.length ? { findings: parsed.findings } : {}) }
+      if (![ground.basis, ground.materials, ground.findings ?? []].every(unique)) throw new Error('依据不能重复')
       const row = this.store.db.prepare(`SELECT value FROM spirit_memory WHERE value->>'$.state' NOT IN ('forgotten','superseded','rejected')
         AND value->>'$.ticketId'=? AND coalesce(value->>'$.provenance.reference',value->>'$.claimId')=?
-        AND value->>'$.statement'=? AND value->>'$.kind'=? AND coalesce(value->>'$.limits','')=? AND value->>'$.replaces' IS ?
-        ORDER BY rowid DESC LIMIT 1`).get(ticketId ?? '', reference, statement, parsed.kind, parsed.limits ?? '', parsed.replaces ?? null)
-      if (row) return readMemory({ value: row.value })
-      const previous = parsed.replaces ? this.memory(parsed.replaces) : undefined
+        AND coalesce(value->>'$.provenance.sessionId','')=? AND value->>'$.statement'=? AND value->>'$.kind'=? AND coalesce(value->>'$.limits','')=? AND value->>'$.replaces' IS ?
+        ORDER BY rowid DESC LIMIT 1`).get(ticketId ?? '', reference, sessionId ?? '', statement, parsed.kind, limits, parsed.replaces ?? null)
+      if (row) {
+        const existing = readMemory(row)
+        if (existing.claimId !== (claim?.id ?? '') || JSON.stringify(existing.evidenceIds) !== JSON.stringify(evidenceIds) ||
+          JSON.stringify(this.ground(existing.id)) !== JSON.stringify(ground)) throw new Error('同一次写入不能改用另一项依据')
+        return this.memory(existing.id)
+      }
       if (previous && previous.state !== 'active' && previous.state !== 'accepted') throw new Error('只能修订一条有效记忆')
+      if (previous?.provenance.kind === 'owner' && parsed.state === 'active') throw new Error('本人纠正的记忆只能提出修订，须由本人接纳')
       const at = stamp()
       const memory: Memory = { id: randomUUID(), kind: parsed.kind, statement, ticketId: ticketId ?? '', claimId: parsed.claimId ?? '', evidenceIds,
-        state: parsed.state, ownerConfirmed: false, limits: parsed.limits ?? '',
+        state: parsed.state, ownerConfirmed: false, limits,
         provenance: { kind: 'model', reference, reason: parsed.reason ?? '根据当前材料形成的可修订记忆', at,
-          sessionId: source?.sessionId ?? value?.ownerSession, ...(source ? { context: source.text, turn: source.turn } : {}) },
+          sessionId, ...(source ? { context: source.text, turn: source.turn } : {}) },
         history: [{ action: 'record', at }], ...(parsed.replaces ? { replaces: parsed.replaces } : {}), createdAt: at, updatedAt: at }
       if (previous && memory.state === 'active') this.supersede(previous, memory.id)
-      this.saveMemory(memory); return memory
+      this.saveMemory(memory)
+      this.establish(memory.id, ground)
+      return this.memory(memory.id)
     })
   }
   /** Compatibility path for a model that explicitly wants to propose, rather than use, a memory. */
@@ -349,31 +364,40 @@ export class ExperienceBook {
   /** Owner review changes provenance explicitly; a model cannot manufacture owner confirmation. */
   decideMemory(id: string, action: 'accept' | 'reject' | 'forget' | 'correct', correction?: { statement: string; reason?: string }): Memory {
     return this.store.atomic(() => {
-      const memory = this.memory(id)
+      const memory = this.rawMemory(id)
       const at = stamp()
       if (action === 'forget') {
+        if (this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='spirit_practice'").get()) {
+          this.store.db.prepare('DELETE FROM spirit_practice WHERE memory_id=?').run(id)
+        }
+        this.store.db.prepare('DELETE FROM spirit_encounter WHERE memory_id=?').run(id)
+        this.store.db.prepare('DELETE FROM spirit_meaning WHERE memory_id=?').run(id)
         memory.statement = ''; memory.evidenceIds = []; memory.claimId = ''; memory.ticketId = ''; memory.limits = ''; delete memory.replaces
         memory.provenance = { kind: memory.provenance.kind, reference: '', reason: '', at: memory.provenance.at }
         memory.history = [{ action: 'forget', at }]; memory.ownerConfirmed = false; memory.state = 'forgotten'
       } else {
         if (!['proposed', 'active', 'accepted'].includes(memory.state)) throw new Error('这条记忆已被处理，请刷新面板')
+        const proposal = memory.state === 'proposed' && memory.replaces && action !== 'reject' ? this.rawMemory(memory.replaces) : undefined
+        if (proposal && proposal.state !== 'active' && proposal.state !== 'accepted') throw new Error('被修订的记忆已改变，请重新提出记忆')
         if (action === 'correct') {
           const statement = text.parse(correction?.statement)
-          const replacement: Memory = { ...memory, id: randomUUID(), statement, state: 'accepted', ownerConfirmed: true, replaces: memory.id,
+          const replacement: Memory = { id: randomUUID(), statement, kind: memory.kind, state: 'accepted', ownerConfirmed: true, replaces: memory.id,
+            ticketId: '', claimId: '', evidenceIds: [], limits: '',
             provenance: { kind: 'owner', reference: id, reason: correction?.reason ?? '本人纠正记忆', at },
             history: [{ action: 'correct', at, reason: correction?.reason }], createdAt: at, updatedAt: at }
-          this.supersede(memory, replacement.id); this.saveMemory(replacement); return replacement
+          if (proposal) this.supersede(proposal, replacement.id)
+          this.supersede(memory, replacement.id); this.saveMemory(replacement)
+          this.establish(replacement.id, { name: this.ground(memory.id).name, basis: [], materials: [] })
+          return this.memory(replacement.id)
         }
-        if (action === 'accept' && memory.state === 'proposed' && memory.replaces) {
-          const previous = this.memory(memory.replaces)
-          if (previous.state !== 'active' && previous.state !== 'accepted') throw new Error('被修订的记忆已改变，请重新提出记忆')
-          this.supersede(previous, memory.id)
-        }
+        if (proposal) this.supersede(proposal, memory.id)
         memory.state = action === 'accept' ? 'accepted' : 'rejected'
         memory.ownerConfirmed = action === 'accept'
         memory.history.push({ action, at })
       }
-      memory.updatedAt = at; this.saveMemory(memory); return memory
+      memory.updatedAt = at; this.saveMemory(memory)
+      if (action === 'accept' && memory.replaces && !this.canUse(id)) throw new Error('修订所依赖的记忆已改变，请重新核对')
+      return this.memory(id)
     })
   }
 }

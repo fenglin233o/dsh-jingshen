@@ -1,7 +1,6 @@
 export const VOICE_PATH = '/personal-spirit/api/voice'
 export const RECORD_RATE = 16_000
 export const PLAY_RATE = 24_000
-export const BUNDLED_VOICE_MODEL = 'jingshen-light'
 export const MAX_UTTERANCE_SECONDS = 25
 export const MAX_WAV_BYTES = 44 + RECORD_RATE * 2 * MAX_UTTERANCE_SECONDS
 
@@ -16,8 +15,10 @@ export function speechLanguage(text: string): SpeechLanguage {
 export interface VoiceMessage { id: string; text: string; tone?: VoiceTone }
 export interface VoiceDelivery extends VoiceMessage { sequence: number }
 export interface VoiceAvailability {
-  input: { name: string; location: 'host-local' | 'cloud' } | null
-  output: { name: string; model: string; voice: string; location: 'host-local' | 'cloud'; provider?: 'breezeblue' } | null
+  input: { name: string; provider: string; model: string; kind: 'native-audio' | 'deepseek-asr' | 'gpt-transcribe'; location: 'cloud' } | null
+  inputError?: string
+  consent?: string
+  output: { name: string; model: string; voice: string; location: 'cloud'; provider: 'breezeblue' } | null
   setup?: { kind: 'breeze-key' }
   active: boolean
 }

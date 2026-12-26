@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Real Chromium + the real rc.5 Web host. The image-capable language model is a local deterministic fixture.
- * Build Spirit first. Supply a WebM and a Y4M containing two consecutive scenes with known labels.
- * This script keeps the inputs in scratch and performs no provider or site login.
- *
+ * Chromium + the installed 0.3.0-rc.5 Web host. Use synthetic camera and video inputs only.
+ * Supply two different WebM clips (at least 20s each) and a Y4M camera.
+ * The model is a protocol fixture with a non-routable .invalid catalog address.
+ * Actual pi-ai serialization is tested separately in voice-harness-browser-smoke.mjs.
  * node tests/vision-browser-smoke.mjs --runtime /path/to/rc5 --video /path/to/scenes.webm \
  *   --second-video /path/to/reversed-scenes.webm --camera /path/to/scenes.y4m \
  *   --playwright /path/to/node_modules/playwright-core
@@ -13,6 +13,8 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:https'
+import { DatabaseSync } from 'node:sqlite'
+import { testLogin } from './host-login.mjs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -35,7 +37,7 @@ assert(chromium, 'Use --playwright to point to an installed playwright-core pack
 const runtime = resolve(args.get('runtime'))
 const packageSource = resolve(args.get('package') ?? join(here, '..'))
 const runtimeVersion = JSON.parse(readFileSync(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'))).version
-assert.equal(runtimeVersion, '0.2.2-rc.5')
+assert.equal(runtimeVersion, '0.3.0-rc.5')
 assert(existsSync(join(packageSource, 'lib/index.js')), 'Build Spirit before running this smoke test')
 const scratch = mkdtempSync(join(resolve(args.get('scratch-root') ?? tmpdir()), 'spirit-vision-'))
 const sha256 = value => createHash('sha256').update(value).digest('hex')
@@ -51,7 +53,7 @@ for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'src', 'upstream
 // the companion inside this snapshot so it cannot select the worktree client.
 cpSync(here, join(snapshot, 'tests'), { recursive: true })
 symlinkSync(join(runtime, 'node_modules/@deepseek-ai'), join(snapshot, 'node_modules/@deepseek-ai'), 'dir')
-for (const entry of ['@mediapipe', 'zod', 'proper-lockfile']) {
+for (const entry of ['zod', 'proper-lockfile']) {
   const dependency = [join(packageSource, 'node_modules', entry), join(here, '../node_modules', entry),
     join(runtime, 'node_modules', entry)].find(existsSync)
   assert(dependency, `Missing dependency ${entry}`)
@@ -62,13 +64,15 @@ await installWebProfile({ binary, home, profileName: 'spirit-vision', scratch, s
 writeFileSync(join(profile, 'cordis.patch.yml'), [
   '- id: dsh-spirit', '  config:', `    stateDir: ${JSON.stringify(state)}`, '    openIntervalMinutes: 0.08',
   '- id: agent-default-model', '  config:', '    provider: spirit-fixture', '    model: fixture-one',
-  ...['llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'session-title-llm'].flatMap(id => [`- id: ${id}`, '  disabled: true']),
+  '- id: llm-pi-ai', '  config:', '    providers: {}',
+  ...['llm-deepseek', 'llm-deepseek-account', 'session-title-llm'].flatMap(id => [`- id: ${id}`, '  disabled: true']),
   '- insert:', '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(join(snapshot, 'tests/runtime-smoke.mjs'))}`, '',
 ].join('\n'))
-const child = spawn(process.execPath, [binary,
+const child = spawn(process.execPath, ['--import', join(snapshot,'tests/fixtures/cloud-wire.mjs'), binary,
   '--profile', 'spirit-vision', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
   cwd: scratch, env: { ...process.env, DSH_HOME: home, SPIRIT_TEST_RUNTIME: runtime, SPIRIT_TEST_TOKEN: token,
-    SPIRIT_TEST_ADDRESS_FILE: address, SPIRIT_TEST_IMAGE_FIXTURE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+    BREEZE_API_KEY: 'fixture-no-speech-permitted', SPIRIT_TEST_WIRE: join(scratch, 'controlled.ndjson'),
+    SPIRIT_TEST_ADDRESS_FILE: address, SPIRIT_TEST_IMAGE_FIXTURE: '1', DSH_TELEMETRY_DISABLED: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
 })
 let output = ''
 for (const stream of [child.stdout, child.stderr]) stream.on('data', data => {
@@ -86,12 +90,12 @@ async function poll(check, label, ms = 18_000) {
   throw new Error(`Timed out waiting for ${label}`)
 }
 
-let origin, browser, https, page
+let origin, cookie, browser, https, page
 const browserErrors = []
 async function api(route, data, fixture = false) {
   const response = await fetch(origin + (fixture ? '/__spirit-fixture' : '/personal-spirit/api') + route, {
     method: data === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(30_000),
-    headers: { 'x-personal-spirit': '1', authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    headers: { cookie, 'x-personal-spirit': '1', authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     ...(data === undefined ? {} : { body: JSON.stringify(data) }),
   })
   const result = await response.json()
@@ -106,7 +110,6 @@ async function nativeTool(sessionId, name, args) {
   assert(result && !result.data.message.isError, text)
   return JSON.parse(text)
 }
-const labels = frame => frame?.detections.map(item => item.label) ?? []
 const observations = []
 try {
   origin = await poll(() => {
@@ -114,9 +117,10 @@ try {
     return existsSync(address) && JSON.parse(readFileSync(address, 'utf8')).origin
   }, 'host readiness', 55_000)
   const uri = await poll(() => output.match(/dsh web: (http:\/\/[^\s]+)/)?.[1], 'Web entry')
+  cookie = await testLogin(uri, origin)
   const { mainId } = await poll(async () => {
     const response = await fetch(origin + '/personal-spirit/api/state', {
-      headers: { 'x-personal-spirit': '1', authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+      headers: { cookie, 'x-personal-spirit': '1', authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
     })
     return response.ok && response.json()
   }, 'Spirit full mount', 40_000)
@@ -174,7 +178,8 @@ try {
   page.on('requestfinished', request => {
     if (new URL(request.url()).pathname !== '/personal-spirit/api/vision/frame') return
     const { capturedAt, detections, mediaTime, seq, data } = request.postDataJSON()
-    observations.push({ capturedAt, receivedAt: Date.now(), labels: detections.map(item => item.label), mediaTime, seq, foundPixels: !!data })
+    observations.push({ capturedAt, receivedAt: Date.now(), noDetections: detections === undefined, mediaTime, seq,
+      bytes: data ? Buffer.byteLength(data, 'base64') : 0 })
   })
   await page.goto(uri)
   const notice = page.getByRole('dialog').filter({ hasText: /Preview Notice|预览/u })
@@ -206,8 +211,15 @@ try {
   const status = () => api('/vision')
   const returnToChat = () => page.getByRole('button', { name: '返回通讯', exact: true }).click()
   assert.equal((await status()).active, false)
-  const firstLabel = args.get('first-label') ?? 'dog', secondLabel = args.get('second-label') ?? 'person'
-  async function playback(name, play = {}, from = firstLabel, to = secondLabel, autonomous = false) {
+  const consent = async (remember = false) => {
+    const share = controls.getByLabel('允许将所选画面连续发送给上述模型')
+    await share.waitFor()
+    assert(!await share.isChecked())
+    assert(await controls.getByRole('button', { name: '开启摄像头' }).isDisabled())
+    await share.check()
+    if (remember) await controls.getByLabel('允许将模型判断留作经验').check()
+  }
+  async function playback(name, play = {}, autonomous = false) {
     await poll(async () => (await status()).authorizedVideo, `${name} authorization`)
     assert.equal((await status()).watching, false)
     let dispatchId
@@ -228,19 +240,25 @@ try {
     } else {
       assert.deepEqual(await nativeTool(mainId, 'jingshen_watch', { action: 'play', ...play }), { requested: 'play', watching: false })
     }
-    const next = label => poll(async () => {
+    const next = after => poll(async () => {
       const value = await status()
-      return value.watching && labels(value.reading).includes(label) && value.reading
-    }, `${name} recognizes ${label} while media time advances`)
-    const first = await next(from)
+      if (value.error) throw new Error(value.error)
+      return value.watching && value.reading?.seq > after && value.reading
+    }, `${name} receives a fresh native image result while media time advances`)
+    const first = await next(0)
+    assert.equal(first.kind, 'model-interpretation')
+    assert.equal(first.frames.length, 1)
+    assert.equal(first.summary, 'Controlled image protocol test. No scene interpretation.')
     assert.equal((await api('/chat')).presence.activity.kind, 'phone')
     if (autonomous) {
       await phonePose.waitFor({ state: 'visible' })
       await page.screenshot({ path: join(scratch, 'minimized-watching.png') })
       assert.equal(await panel.isVisible(), false, 'the video advances while the fish window remains minimized')
     }
-    const second = await next(to)
-    assert(second.seq > first.seq && second.mediaTime > first.mediaTime)
+    const second = await next(first.seq)
+    assert.deepEqual(second.frames.map(item => item.seq), [first.seq, second.seq])
+    assert(second.frames[1].mediaTime > second.frames[0].mediaTime)
+    assert(second.capturedAt - first.capturedAt >= 5800)
     const observed = await nativeTool(mainId, 'jingshen_vision', {})
     assert(observed.hasNewObservation && observed.reading.seq >= second.seq)
     if (autonomous) {
@@ -260,9 +278,39 @@ try {
     await poll(async () => !(await status()).active, 'visual lease release')
   }
 
+  const materials = () => {
+    const db = new DatabaseSync(join(state, 'personal.sqlite'), { readOnly: true })
+    try {
+      return db.prepare("SELECT value FROM spirit_material WHERE json_extract(value, '$.layer')='vision'")
+        .all().map(row => JSON.parse(row.value).observation)
+    } finally { db.close() }
+  }
+  await vision.click()
+  await api('/model',{ provider:'spirit-fixture', model:'fixture-two' })
+  await vision.click()
+  await controls.getByText(/当前模型不支持图像/u).waitFor()
+  assert(await controls.getByRole('button', { name: '开启摄像头' }).isDisabled())
+  await vision.click()
+  await api('/model',{ provider:'spirit-fixture', model:'fixture-one' })
+  await vision.click()
+  await consent(true)
+  await controls.getByRole('button', { name: '开启摄像头' }).click()
+  const first = await poll(async () => (await status()).reading,'authorized observation')
+  assert(materials().some(item=>item.id===first.id && item.summary===first.summary))
+  await api('/model',{ provider:'spirit-fixture', model:'fixture-two' })
+  await poll(async () => !(await status()).active && await preview.evaluate(video => !video.srcObject),
+    'changing the selected model releases the camera')
+  await vision.click()
+  await api('/model',{ provider:'spirit-fixture', model:'fixture-one' })
+  await vision.click()
+  const native = { textOnlyDisabled:true, switchRevoked:true, remembered:true }
+
+  const initialRecords = materials().length
+  await consent()
   await controls.getByLabel('授权精神观看本地视频').setInputFiles(file)
   const local = await playback('local file')
   await stopSharing()
+  await consent()
   await controls.getByLabel('HTTPS 视频直链').fill(`https://127.0.0.1:${mediaPort}/fixture.webm`)
   await controls.getByRole('button', { name: '授权精神观看网络视频', exact: true }).click()
   await poll(async () => (await status()).authorizedVideo, 'HTTPS authorization')
@@ -272,6 +320,7 @@ try {
   await stopSharing()
 
   await api('/permissions', { mode: 'full' })
+  await consent()
   await controls.getByLabel('允许自行选片的 HTTPS 域名').fill('vision-media.test')
   await controls.getByRole('button', { name: '授权精神从此域名选片', exact: true }).click()
   await poll(async () => (await status()).library?.host === 'vision-media.test', 'single-domain library authorization')
@@ -279,8 +328,8 @@ try {
   await nativeTool(mainId, 'jingshen_watch', { action: 'play', url: 'https://vision-media.test/redirect.webm' })
   await poll(async () => (await status()).playbackError === 'media-unavailable', 'browser rejects the media redirect')
   assert(!videoRequests.some(request => request.path === '/bypass.webm'))
-  const libraryFirst = await playback('first chosen library clip', { url: 'https://vision-media.test/first.webm' }, firstLabel, secondLabel, true)
-  const librarySecond = await playback('second chosen library clip', { url: 'https://vision-media.test/second.webm' }, secondLabel, firstLabel)
+  const libraryFirst = await playback('first chosen library clip', { url: 'https://vision-media.test/first.webm' }, true)
+  const librarySecond = await playback('second chosen library clip', { url: 'https://vision-media.test/second.webm' })
   assert(videoRequests.some(request => request.path === '/first.webm') && videoRequests.some(request => request.path === '/second.webm'))
   assert(videoRequests.every(request => !request.hasCookie))
   await stopSharing()
@@ -295,20 +344,27 @@ try {
       return stream
     }
   })
-  const startCamera = () => controls.getByRole('button', { name: '开启摄像头', exact: true }).click()
+  const startCamera = async () => {
+    await consent()
+    await controls.getByRole('button', { name: '开启摄像头', exact: true }).click()
+  }
   await startCamera()
   const camera = await poll(async () => {
     const value = await status()
     return value.source === 'camera' && value.reading
   }, 'live camera inference')
   const before = await api('/trace', undefined, true)
-  assert(!before.trace.some(entry => entry.images?.length))
+  const automatic = before.trace.filter(entry => entry.purpose === 'jingshen-vision')
+  assert.equal(automatic[0].images.length, 1, 'a new grant starts with no previous frame')
+  assert(automatic.some(entry => entry.images.length === 2))
+  assert(automatic.every(entry => entry.sessionId === mainId && !entry.tools.length && entry.images.every(image => image.bytes > 0)))
+  assert(!before.trace.some(entry => entry.images?.length && entry.purpose !== 'jingshen-vision'))
   const captureReceipt = page.waitForResponse(response => new URL(response.url()).pathname === '/personal-spirit/api/vision/image')
   await controls.getByRole('button', { name: '发送当前画面', exact: true }).click()
   const receipt = await captureReceipt
   assert.equal(receipt.status(), 202, await receipt.text())
   const image = await poll(async () => (await api('/trace', undefined, true)).trace.find(entry =>
-    entry.sessionId === mainId && entry.images?.some(item => item.mediaType === 'image/jpeg' && item.bytes > 0)),
+    entry.sessionId === mainId && !entry.purpose && entry.images?.some(item => item.mediaType === 'image/jpeg' && item.bytes > 0)),
   'explicit image bytes in the same native main provider request')
   await api('/control', { action: 'pause' })
   await poll(() => page.evaluate(() => window.visionSmokeTracks.length > 0
@@ -331,7 +387,8 @@ try {
   'leaving the phone view releases real camera tracks and the visual lease')
   await openWindow()
   await page.locator('.spirit-voice-controls [data-action="connect"]').click()
-  await page.getByRole('button', { name: '关麦', exact: true }).waitFor()
+  await page.getByRole('button', { name: '挂断', exact: true }).waitFor()
+  assert(await page.getByRole('button', { name: '开麦', exact: true }).isDisabled())
   await startCamera()
   await poll(async () => (await status()).source === 'camera', 'camera opt-in during a connected call')
   await page.getByRole('button', { name: '挂断', exact: true }).click()
@@ -342,18 +399,20 @@ try {
   await poll(async () => (await status()).source === 'camera', 'new opt-in after hanging up')
   await page.close()
   await poll(async () => !(await status()).active, 'closing the page releases its active visual lease')
-  assert(observations.length > 5 && observations.every(frame => !frame.foundPixels))
+  assert(observations.length > 5 && observations.every(frame => frame.noDetections))
+  assert(observations.some(frame => frame.bytes > 0) && observations.some(frame => frame.bytes === 0))
   const observedCadenceMs = observations.flatMap((frame, index) => {
     const previous = observations[index - 1]
     return previous && frame.seq === previous.seq + 1 ? [frame.capturedAt - previous.capturedAt] : []
   })
+  assert.equal(materials().length, initialRecords, 'new shares do not retain observations without fresh opt-in')
   const report = join(scratch, 'report.json')
   writeFileSync(report, JSON.stringify({ passed: true, runtimeVersion, mainId, browser: browser.version(),
     buildSha256: digest(join(snapshot, 'lib/index.js')),
     clientSha256: digest(join(snapshot, 'lib/client.js')),
     servedClientSha256,
-    detectorSha256: digest(join(snapshot, 'src/vision-assets/efficientdet_lite0.tflite')),
-    model: 'Deterministic image-capable protocol fixture. Object recognition ran in Chromium using local MediaPipe WASM.',
+    controlledModel: 'Deterministic native image transport check only. No interpretation asserted.',
+    automatic: automatic.map(entry => entry.images), native,
     local, remote, library: { first: libraryFirst, second: librarySecond, refusedCrossDomainAndRedirect: true },
     videoRequests, camera, nativeModelImages: image.images, observations, observedCadenceMs,
     visionControlsOnlyInPhone: true, pauseStoppedTracks: true, minimizingStoppedCameraTracks: true,

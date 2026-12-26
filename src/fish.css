@@ -90,36 +90,42 @@
   0%, 100% { transform: none; }
   54% { transform: translateX(var(--fish-part-shift)) rotate(var(--fish-part-turn)); }
 }
-.spirit-fish-alt { opacity: 0; }
-.spirit-fish[data-cadence] .spirit-fish-original,
-.spirit-fish[data-cadence] .spirit-fish-alt {
-  animation: var(--fish-change, spirit-fish-keystrokes) var(--fish-frame-duration, 1.15s) steps(1, end) infinite;
+/* The two activity cells have different outlines. Move the hand in place and isolate the alternate
+   gaze rather than switching the laptop, phone, feet and tail every keystroke. */
+.spirit-fish-keystroke {
+  opacity: 1;
+  mask-image: radial-gradient(ellipse 9% 6% at 54% 68%, #000 56%, transparent 99%);
+  transform-origin: 60% 67%;
+  animation: spirit-fish-keys 1.29s ease-in-out infinite;
 }
-.spirit-fish-original { --fish-primary: 1; --fish-secondary: 0; }
-.spirit-fish-alt { --fish-primary: 0; --fish-secondary: 1; }
-.spirit-fish[data-cadence='scrolling'] { --fish-change: spirit-fish-scroll; --fish-frame-duration: 2.65s; }
-.spirit-fish[data-cadence='blink'] { --fish-change: spirit-fish-blink; --fish-frame-duration: 7.65s; }
-.spirit-fish[data-cadence='speech'] { --fish-change: spirit-fish-syllables; --fish-frame-duration: .82s; }
-.spirit-fish[data-cadence='speech'] .spirit-fish-original { animation: none; }
-.spirit-fish[data-cadence='speech'] .spirit-fish-alt {
+@keyframes spirit-fish-keys {
+  0%, 23%, 49%, 70%, 100% { transform: none; }
+  10%, 59% { transform: translateY(-.7%) rotate(3deg); }
+  34%, 82% { transform: translateY(-.35%) rotate(2deg); }
+}
+.spirit-fish-alt {
+  opacity: 0;
   filter: none;
+  mask-image: radial-gradient(ellipse 15% 6% at var(--fish-eyes), #000 74%, transparent 100%);
+  animation: var(--fish-change, spirit-fish-blink) var(--fish-frame-duration, 7.65s) ease-in-out infinite;
+}
+.spirit-fish[data-cadence='typing'] { --fish-eyes: 44% 45%; --fish-frame-duration: 4.25s; }
+.spirit-fish[data-cadence='scrolling'] { --fish-eyes: 48% 45%; --fish-change: spirit-fish-glance; --fish-frame-duration: 4.8s; }
+.spirit-fish[data-cadence='ponder'] { --fish-eyes: 46% 37.5%; --fish-change: spirit-fish-ponder; --fish-frame-duration: 5.7s; }
+.spirit-fish[data-cadence='blink'] { --fish-eyes: 54% 38%; }
+.spirit-fish[data-cadence='speech'] .spirit-fish-alt {
+  animation: spirit-fish-syllables .82s ease-in-out infinite;
   mask-image: radial-gradient(ellipse 5.6% 3.3% at var(--fish-x) var(--fish-y), #000 61%, transparent 99%);
 }
-@keyframes spirit-fish-keystrokes {
-  0%, 29%, 66%, 94%, 100% { opacity: var(--fish-primary); }
-  17%, 52%, 83% { opacity: var(--fish-secondary); }
-}
-@keyframes spirit-fish-scroll {
-  0%, 34%, 100% { opacity: var(--fish-primary); }
-  18%, 76% { opacity: var(--fish-secondary); }
-}
+@keyframes spirit-fish-ponder { 0%, 23%, 69%, 100% { opacity: 1; } 26%, 66% { opacity: 0; } }
+@keyframes spirit-fish-glance { 0%, 40%, 72%, 100% { opacity: 0; } 42%, 70% { opacity: 1; } }
 @keyframes spirit-fish-blink {
-  0%, 31.5%, 68%, 100% { opacity: var(--fish-primary); }
-  30%, 66.3% { opacity: var(--fish-secondary); }
+  0%, 29%, 32%, 65%, 69%, 100% { opacity: 0; }
+  30%, 31%, 66.3%, 68% { opacity: 1; }
 }
 @keyframes spirit-fish-syllables {
-  0%, 34%, 68%, 97%, 100% { opacity: var(--fish-primary); }
-  9%, 46%, 80% { opacity: var(--fish-secondary); }
+  0%, 34%, 68%, 97%, 100% { opacity: 0; }
+  9%, 18%, 46%, 58%, 80%, 90% { opacity: 1; }
 }
 .spirit-fish-mouth {
   position: absolute;
@@ -216,4 +222,186 @@
     transition: none !important;
   }
   .spirit-fish-part, .spirit-fish-alt { display: none; }
+}
+
+/* The activity never changes when a social action arrives. Only its drawing recedes, so the live
+   pose (including a changed task or call) is ready to return at the end of the movement. */
+.spirit-fish { min-inline-size: 0; min-block-size: 0; }
+.spirit-fish-social { position: absolute; inset: 0; }
+.spirit-fish-motion { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 2px 2px #17233b25); }
+.spirit-fish[data-social] .spirit-fish-stage > .spirit-fish-framing {
+  animation: spirit-social-recede var(--fish-duration) ease-in-out both paused;
+}
+.spirit-fish-social { animation: spirit-social-appear var(--fish-duration) ease-in-out both paused; }
+@keyframes spirit-social-recede { 0%, 100% { opacity: 1; } 8%, 92% { opacity: 0; } }
+@keyframes spirit-social-appear { 0%, 100% { opacity: 0; } 8%, 92% { opacity: 1; } }
+.spirit-fish-pose {
+  transform-origin: 256px 470px;
+  animation: var(--fish-action, spirit-social-lift) var(--fish-duration) cubic-bezier(.36, 0, .31, 1) both paused;
+}
+.spirit-fish[data-social='wave'] { --fish-action: spirit-social-greet; }
+.spirit-fish[data-social='excited'] { --fish-action: spirit-social-leap; }
+.spirit-fish[data-social='surprised'] { --fish-action: spirit-social-gasp; }
+.spirit-fish[data-social='shy'] { --fish-action: spirit-social-shy; }
+.spirit-fish[data-social='sad'] { --fish-action: spirit-social-sigh; }
+.spirit-fish[data-social='bow'] { --fish-action: spirit-social-bow; }
+.spirit-fish[data-social='laugh'] { --fish-action: spirit-social-laugh; }
+.spirit-fish[data-social='thoughtful'] { --fish-action: spirit-social-consider; }
+.spirit-fish[data-social='wink'] { --fish-action: spirit-social-wink; }
+.spirit-fish[data-social='heart'] { --fish-action: spirit-social-offer; }
+@keyframes spirit-social-greet {
+  10% { transform: scale(1.015,.975) rotate(-1deg); }
+  27% { transform: rotate(3.6deg) scale(.99,1.02); }
+  46% { transform: rotate(1deg); }
+  63% { transform: rotate(2.8deg) scale(1,1.015); }
+  85% { transform: rotate(.4deg); }
+}
+.spirit-fish-palm {
+  transform-origin: 164px 257px;
+  animation: spirit-social-wave var(--fish-duration) ease-in-out both paused;
+}
+@keyframes spirit-social-wave {
+  7%, 91% { transform: rotate(0); }
+  18% { transform: rotate(23deg); }
+  31% { transform: rotate(-16deg); }
+  43% { transform: rotate(22deg); }
+  56% { transform: rotate(-14deg); }
+  68% { transform: rotate(17deg); }
+  81% { transform: rotate(-6deg); }
+}
+.spirit-fish-swish { animation: spirit-social-swish var(--fish-duration) ease-out both paused; }
+@keyframes spirit-social-swish {
+  0%, 17%, 43%, 68%, 88%, 100% { opacity: 0; transform: translate(1px, 3px); }
+  28%, 54%, 78% { opacity: .88; transform: translate(-5px, -4px); }
+}
+.spirit-fish-head { transform-origin: 272px 242px; animation: spirit-social-nod var(--fish-duration) ease-in-out both paused; }
+.spirit-fish[data-social='shake'] .spirit-fish-head { animation-name: spirit-social-shake; }
+@keyframes spirit-social-nod {
+  11% { transform: translateY(-3px); }
+  27% { transform: translateY(10px) scaleY(.89); }
+  44% { transform: translateY(-4px) scaleY(1.02); }
+  61% { transform: translateY(8px) scaleY(.92); }
+  80% { transform: translateY(-1px); }
+}
+@keyframes spirit-social-shake {
+  18%, 59% { transform: translateX(-8px) rotate(-6deg); }
+  38% { transform: translateX(9px) rotate(6deg); }
+  77% { transform: translateX(4px) rotate(2deg); }
+}
+.spirit-fish-lids { animation: spirit-social-lids var(--fish-duration) ease-in-out both paused; }
+.spirit-fish[data-social='wink'] .spirit-fish-lids { animation-name: spirit-social-squeeze; }
+@keyframes spirit-social-lids { 0%, 19%, 32%, 100% { opacity: 0; } 22%, 29% { opacity: 1; } }
+@keyframes spirit-social-squeeze { 0%, 18%, 63%, 100% { opacity: 0; } 24%, 57% { opacity: 1; } }
+.spirit-fish-social-speech { animation: spirit-fish-syllables .82s ease-in-out infinite; }
+@keyframes spirit-social-leap {
+  12% { transform: scale(1.045,.92); }
+  27% { transform: translateY(-33px) rotate(-3deg) scale(.98,1.01); }
+  43% { transform: scale(1.035,.945); }
+  58% { transform: translateY(-20px) rotate(3deg); }
+  73% { transform: scale(1.023,.97); }
+  87% { transform: scale(.99,1.01); }
+}
+@keyframes spirit-social-lift {
+  13% { transform: scale(1.012,.98); }
+  34% { transform: translateY(-6px) scale(.99,1.016) rotate(1.6deg); }
+  62% { transform: rotate(.5deg); }
+}
+@keyframes spirit-social-gasp {
+  18% { transform: translateY(-20px) scale(.95,1.035); }
+  36% { transform: scale(1.04,.95); }
+  47% { transform: scale(.99,1.02); }
+  64% { transform: scale(1.01,.99); }
+}
+@keyframes spirit-social-sigh {
+  12% { transform: scale(.99,1.015); }
+  44%, 61% { transform: rotate(-3.8deg) scale(1.01,.952); }
+  85% { transform: rotate(-1deg) scale(1,.98); }
+}
+.spirit-fish-tear { animation: spirit-social-tear var(--fish-duration) ease-in both paused; }
+@keyframes spirit-social-tear {
+  0%, 28%, 79%, 100% { opacity: 0; }
+  39% { opacity: 1; transform: translateY(0); }
+  56% { opacity: .95; transform: translateY(11px); }
+  79% { transform: translateY(40px); }
+}
+@keyframes spirit-social-bow {
+  14% { transform: scale(.99,1.025); }
+  38%, 60% { transform: scale(1.015,.8) skewX(-3deg) rotate(-3deg); }
+  82% { transform: scale(1,1.012); }
+}
+@keyframes spirit-social-shy {
+  24%, 70% { transform: scale(1,.967) rotate(-4.5deg); }
+  49% { transform: scale(1,.945) rotate(-2.5deg); }
+}
+.spirit-fish-blush { animation: spirit-social-blush var(--fish-duration) ease-in both paused; }
+@keyframes spirit-social-blush { 0%, 98% { opacity: 0; } 30%, 72% { opacity: .9; } }
+@keyframes spirit-social-laugh {
+  12%, 32%, 51%, 68% { transform: scale(1.018,.95) rotate(1.8deg); }
+  22%, 41%, 60% { transform: scale(.99,1.018) rotate(-1.3deg); }
+  86% { transform: scale(1,.99); }
+}
+@keyframes spirit-social-consider {
+  19% { transform: rotate(-1.5deg); }
+  45%, 69% { transform: rotate(6deg) scale(1,.976); }
+  88% { transform: rotate(-.8deg); }
+}
+@keyframes spirit-social-wink {
+  13% { transform: rotate(-2deg); }
+  33%, 51% { transform: rotate(5.2deg) scale(1,.98); }
+  73% { transform: rotate(-1.4deg); }
+}
+@keyframes spirit-social-offer {
+  20% { transform: scale(1.012,.964); }
+  42% { transform: rotate(-3.8deg) scale(.994,1.012); }
+  72% { transform: rotate(.6deg); }
+}
+.spirit-fish-heart {
+  transform-origin: 214px 222px;
+  animation: spirit-social-heart var(--fish-duration) cubic-bezier(.22,.64,.32,1) both paused;
+}
+@keyframes spirit-social-heart {
+  0%, 13% { transform: translate(2px,38px) scale(.08); opacity: 0; }
+  34% { transform: translate(-68px,19px) scale(.82) rotate(-9deg); opacity: 1; }
+  49% { transform: translate(-98px,-11px) scale(1.06) rotate(4deg); }
+  67% { transform: translate(-113px,-49px) scale(.92) rotate(-5deg); opacity: 1; }
+  95%, 100% { transform: translate(-108px,-114px) scale(.72); opacity: 0; }
+}
+.spirit-fish-star {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: spirit-social-sparkle var(--fish-duration) ease-out both paused;
+}
+.spirit-fish-star + .spirit-fish-star { animation-direction: reverse; }
+@keyframes spirit-social-sparkle {
+  0%, 18%, 80%, 100% { opacity: 0; transform: rotate(-12deg) scale(.35); }
+  34% { opacity: 1; transform: rotate(7deg) scale(1.07); }
+  67% { opacity: .75; transform: rotate(-6deg) scale(.72); }
+}
+/* The model thinking is not a keyboard operation. Listening follows live voice activity only. */
+.spirit-fish[data-scene='thinking'] .spirit-fish-rhythm {
+  --fish-float-duration: 5.7s;
+  --fish-lift: .8%;
+  --fish-rock: 4.8deg;
+}
+.spirit-fish[data-listening] .spirit-fish-rhythm {
+  --fish-float-duration: 2.6s;
+  --fish-lift: -.8%;
+  --fish-rock: -3.5deg;
+}
+.spirit-fish[data-listening] .spirit-fish-earwave > i { animation: spirit-fish-wave 1.12s ease-in-out infinite alternate-reverse; }
+.spirit-fish[data-scene='resting'] .spirit-fish-rhythm {
+  --fish-float-duration: 6.8s;
+  --fish-lift: -2.4%;
+  --fish-rock: .6deg;
+}
+.spirit-fish:is([data-scene='paused'],[data-scene='stopped']) * { animation: none; }
+.spirit-fish[data-scene='paused'] { filter: saturate(.6); }
+.spirit-fish[data-scene='stopped'] { filter: saturate(.25); }
+@media (prefers-reduced-motion: reduce) {
+  .spirit-fish[data-social] .spirit-fish-stage > .spirit-fish-framing, .spirit-fish-lids { opacity: 0; }
+  .spirit-fish[data-social='wink'] .spirit-fish-lids { opacity: 1; }
+  .spirit-fish-heart { transform: translate(-104px,-40px); }
+  .spirit-fish[data-social='nod'] .spirit-fish-head { transform: translateY(7px) scaleY(.93); }
+  .spirit-fish[data-social='shake'] .spirit-fish-head { transform: rotate(-6deg); }
+  .spirit-fish[data-social='bow'] .spirit-fish-pose { transform: scaleY(.82) rotate(-3deg); }
 }

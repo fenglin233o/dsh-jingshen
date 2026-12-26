@@ -6,6 +6,7 @@ import { Engine, key, latestAssignment, liveTicket, waitsForPerson, type Ticket,
 import { Store } from '../upstream/src/app/store.ts'
 import { Effects, Later } from '../upstream/src/app/effects.ts'
 import { HealthBoard } from '../upstream/src/infra/health.ts'
+import { migratePractice } from '../scripts/state-schema.mjs'
 import { ExperienceBook, type IntentBasis, type RequestSource } from './experience.ts'
 import type { TurnReference } from './continuity.ts'
 
@@ -61,7 +62,12 @@ export class PersonalService {
     maxRevisions = Number.POSITIVE_INFINITY, readonly options: ServiceOptions = {}) {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     this.store = new Store(join(stateDir, 'personal.sqlite'))
-    this.book = new ExperienceBook(this.store, maxRevisions)
+    try {
+      this.book = this.store.atomic(() => {
+        migratePractice(this.store.db)
+        return new ExperienceBook(this.store, maxRevisions)
+      })
+    } catch (error) { this.store.close(); throw error }
     this.store.db.exec(`CREATE TABLE IF NOT EXISTS spirit_dispatch (session_id TEXT NOT NULL, request_id TEXT NOT NULL, text TEXT NOT NULL,
       notice INTEGER, PRIMARY KEY (session_id, request_id));
       CREATE TABLE IF NOT EXISTS spirit_owner_disposition (session_id TEXT NOT NULL, request_id TEXT NOT NULL, decision_id TEXT,

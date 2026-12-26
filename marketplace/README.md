@@ -1,6 +1,6 @@
 # 精神：公开分发与市场收录
 
-本次发行包为 `dsh-jingshen@0.4.6`，唯一目标宿主为 DeepSeek Harness `0.2.2-rc.5`，需要 Node.js 24.9+。标准包支持普通话、英语及句内中英混说的自动本机识别。默认通话朗读使用 Breeze 云端的「大肥鱼（迷糊版）」，由用户在宿主配置专用密钥。本机 PrimeTTS 模型与 WASM 可通过同版本的独立资产包安装。安装与验收见 [README](../README.md) 和 [发行包复核](RELEASE-VALIDATION.md)。下文的公开发行历史和市场调研记录于 2026-11-15，对应已经发行的 0.2.0。
+当前为 `dsh-jingshen@0.5.0` ，目标宿主为 DeepSeek Harness `0.3.0-rc.5`。[GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.0) 提供安装包。本次未发布 npm 或提交市场。安装与验收见 [README](../README.md) 和 [安装包复核](RELEASE-VALIDATION.md)。下文的公开发行路径和市场调研为历史记录，涉及旧版本的命令只对当时版本有效。
 
 ## 本次选定的市场
 
@@ -57,7 +57,7 @@ Harness 0.2.2-rc.3 及本次核查的官方 `master` 都没有默认索引源。
 - `./locale/en.json`、`./locale/zh.json` 的 `meta.title` / `meta.description`，通过 package exports 读取；缺失时回退到包名/description。
 - `package.json` 的 `keywords` → 索引 `metadata.keywords`。关键词帮助已配置索引内的搜索，不会触发收录。
 - manifest 的 `author`、`homepage`、`repository`，以及 monorepo 的 `repository.directory`。只填写真实公开信息。
-- `engines.dsh` 原样进入版本兼容范围。当前包将目标锁定为 `0.2.2-rc.5`。
+- `engines.dsh` 原样进入版本兼容范围。当前候选将目标锁定为 `0.3.0-rc.5`。
 
 本次使用用户确认的作者署名 fenglin，未添加虚构主页、仓库、下载量、审核标签或 Desktop 支持声明。市场详情默认可以使用包内 README；无需另造介绍页面。
 

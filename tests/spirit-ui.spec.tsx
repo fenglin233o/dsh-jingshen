@@ -82,7 +82,7 @@ it('会话失去授权会清除已显示的记录，并停用输入', async () =
 
 it('只在通话标题栏显示视觉入口，并可在视觉和语音选项间切换', async () => {
   const requests = vi.fn(async (path: string) => path.endsWith('/voice/status')
-    ? response({ active: true, input: { name: '本机转写', location: 'host-local' }, output: null })
+    ? response({ active: true, consent: 'test', input: { name: 'DeepSeek 云端转写', location: 'cloud', kind: 'deepseek-asr', model: 'deepseek-flash' }, output: null })
     : response(page([])))
   vi.stubGlobal('fetch', requests)
   const view = await mount()

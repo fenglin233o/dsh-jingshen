@@ -2,13 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { MediaIcon } from './media-icons.tsx'
 import { encodeVoiceWav, PcmPlayer, SpeechGate } from './voice-audio.ts'
 import { createSpeechDetector, type SpeechDetector } from './speech-detector.ts'
-import { devicePhrases, deviceVoice, speakOnDevice } from './voice-device.ts'
-import { PLAY_RATE, VOICE_PATH, type VoiceAvailability, type VoiceDelivery, type VoiceLanguage, type VoiceEvent } from './voice-protocol.ts'
+import { PLAY_RATE, VOICE_PATH, type VoiceAvailability, type VoiceDelivery, type VoiceEvent } from './voice-protocol.ts'
 
 type Phase = 'checking' | 'idle' | 'connecting' | 'calibrating' | 'ready' | 'listening' | 'muted' | 'speaking' | 'transcribing' | 'disconnected'
-type OutputPreference = 'auto' | 'host' | 'system' | 'input'
+type OutputPreference = 'auto' | 'input'
 type HostOutput = NonNullable<VoiceAvailability['output']>
-type CallOutput = { kind: 'host'; info?: HostOutput } | { kind: 'system'; voice: SpeechSynthesisVoice }
+type CallOutput = { kind: 'host'; info: HostOutput }
 export interface VoiceCallState {
   connected: boolean
   listening: boolean
@@ -20,6 +19,7 @@ export interface VoiceCallState {
   availability?: VoiceAvailability
   caption?: string
   heard?: string
+  sound?: string
   outputLabel?: string
   microphoneAvailable?: boolean
   microphoneOpening?: boolean
@@ -30,7 +30,7 @@ interface LiveCall {
   context: AudioContext
   player: PcmPlayer
   input: boolean
-  preference: OutputPreference
+  capture?: { stop: AbortController; grant?: string }
   output?: CallOutput
   recording: boolean
   framesPending: number
@@ -45,19 +45,18 @@ interface LiveCall {
 
 const labels: Record<Phase, string> = {
   checking: '正在检查语音连接', idle: '语音未接通', connecting: '正在接通语音',
-  calibrating: '正在适应环境声音', ready: '等你开口', listening: '正在聆听', muted: '已关闭麦克风', speaking: '精神正在说话', transcribing: '正在转写',
+  calibrating: '正在适应环境声音', ready: '等你开口', listening: '正在聆听', muted: '已关闭麦克风', speaking: '精神正在说话', transcribing: '正在处理语音',
   disconnected: '语音连接已断开',
 }
 const initialState: VoiceCallState = { connected: false, listening: false, speaking: false, phase: 'checking', label: labels.checking }
 const preferenceKey = 'personal-spirit:voice-output'
 const breezeKeys = 'https://breezeblue.ai/zh/app/developer/api-keys'
 const breezePreview = 'https://breezeblue.ai/zh/voice-library/dafeiyu-dreamy-girl-voice-v8yud7hz7c9q2'
-const breezeUnavailable = 'BreezeBlue 朗读不可用。请检查 Harness 凭据 BREEZE_API_KEY。'
 
 function loadOutputPreference(): OutputPreference {
   try {
     const value = window.localStorage.getItem(preferenceKey)
-    if (value === 'host' || value === 'system' || value === 'input') return value
+    if (value === 'system' || value === 'input') return 'input'
   } catch { /* Browsers may block storage in embedded views. */ }
   return 'auto'
 }
@@ -70,26 +69,12 @@ function loadThreshold(): number {
   return -42
 }
 
-function expectsBreeze(availability?: VoiceAvailability): boolean {
-  return availability?.setup?.kind === 'breeze-key' || availability?.output?.provider === 'breezeblue'
-}
-
-function chooseOutput(preference: OutputPreference, neural: boolean, info: HostOutput | undefined,
-  voice: SpeechSynthesisVoice | undefined, breeze: boolean): CallOutput | undefined {
-  if (preference === 'input') return
-  if (preference !== 'system' && neural && (!breeze || info?.provider === 'breezeblue')) return { kind: 'host', info }
-  if (voice && (preference === 'system' || preference === 'auto' && !breeze)) return { kind: 'system', voice }
+function chooseOutput(preference: OutputPreference, info?: HostOutput | null): CallOutput | undefined {
+  if (preference !== 'input' && info?.provider === 'breezeblue') return { kind: 'host', info }
 }
 
 function outputLabel(output?: CallOutput): string {
-  if (!output) return '仅语音转写'
-  if (output.kind === 'system') return `设备朗读 · ${output.voice.name}`
-  const { info } = output
-  return info ? `${info.name}（${info.location === 'host-local' ? '宿主本机' : '远端服务'}）` : '宿主语音合成'
-}
-
-function missingDeviceVoice(language?: VoiceLanguage): string {
-  return language ? `设备没有本机${language === 'en' ? '英语' : '普通话'}声线` : '设备没有本机普通话或英语声线'
+  return output ? `Breeze · ${output.info.name}` : '仅字幕'
 }
 
 class VoiceRequestError extends Error {
@@ -134,7 +119,7 @@ export class VoiceTransport {
     const transcriptionOnly = this.call?.input && !this.call.output
       && (phase === 'ready' || phase === 'listening' || phase === 'muted' || phase === 'transcribing')
     this.state = { ...this.state, ...update, ...(phase
-      ? { phase, label: transcriptionOnly ? `仅语音转写 · ${labels[phase]}` : labels[phase] } : {}) }
+      ? { phase, label: transcriptionOnly ? `仅字幕 · ${labels[phase]}` : labels[phase] } : {}) }
     this.changed(this.state)
   }
 
@@ -151,37 +136,32 @@ export class VoiceTransport {
 
   async connect(preference: OutputPreference): Promise<void> {
     if (this.call) return
+    const availability = this.state.availability
+    if (!availability?.active || !availability.consent) return
+    const output = chooseOutput(preference, availability.output)
     let context: AudioContext
     try { context = new AudioContext() }
     catch { this.update({ error: '浏览器不支持通话所需的 Web Audio' }, 'disconnected'); return }
     const call: LiveCall = {
-      abort: new AbortController(), context, player: new PcmPlayer(context), input: false, preference, recording: false,
+      abort: new AbortController(), context, player: new PcmPlayer(context), input: false, recording: false,
       framesPending: 0, lastSequence: 0, pending: [], utterances: Promise.resolve(), micEpoch: 0,
     }
     this.call = call
     this.update({ error: undefined, outputError: undefined }, 'connecting')
     try {
       await context.resume()
-      const response = await voiceFetch('call', {}, { method: 'POST', signal: call.abort.signal })
+      const response = await voiceFetch('call', { consent: availability.consent,
+        ...(availability.input && { input: availability.input.kind }), ...(output && { output: 'breezeblue' }) },
+      { method: 'POST', signal: call.abort.signal })
       const opened = await response.json() as { id: string; input: boolean; neural: boolean;
         output?: VoiceAvailability['output']; setup?: VoiceAvailability['setup'] }
       call.id = opened.id
       call.input = opened.input
       if (this.call !== call) { this.sendHangup(call); return }
-      const availability = this.state.availability
-      const info = opened.setup?.kind === 'breeze-key' ? null : opened.output === undefined ? availability?.output : opened.output
-      const breeze = expectsBreeze(availability) || opened.setup?.kind === 'breeze-key' || info?.provider === 'breezeblue'
-      if (availability && (opened.setup?.kind === 'breeze-key' || info?.provider === 'breezeblue' && availability.setup)) {
-        this.update({ availability: { ...availability, output: opened.setup ? null : info ?? null, setup: opened.setup } })
-      }
-      call.output = chooseOutput(preference, opened.neural, info ?? undefined, deviceVoice(), breeze)
-      if (!call.output && (!opened.input || preference !== 'auto' && preference !== 'input')) {
-        throw new Error(breeze && preference !== 'system' && preference !== 'input'
-          ? breezeUnavailable
-          : '所选语音方式当前不可用，请检查语音')
-      }
-      if (!call.output && preference === 'auto' && availability?.output?.provider === 'breezeblue') {
-        this.update({ outputError: breezeUnavailable })
+      call.output = chooseOutput(preference, opened.output)
+      if (opened.input !== !!availability.input || !!call.output !== !!output || !call.output && !opened.input
+        || output && (!opened.neural || opened.setup)) {
+        throw new Error('语音服务已变化，请检查后重新接通。')
       }
       await this.events(call)
       if (this.call === call) this.hangup('语音连接已断开')
@@ -244,9 +224,7 @@ export class VoiceTransport {
     call.playback = playback
     const signal = AbortSignal.any([call.abort.signal, playback.abort.signal])
     const output = call.output
-    const host = output?.kind === 'host' ? output.info : undefined
     let started = false
-    let retryOnDevice = false
     const start = () => {
       if (signal.aborted || this.call !== call || started) return
       started = true
@@ -254,17 +232,7 @@ export class VoiceTransport {
       this.media(call, message, 'start')
     }
     try {
-      if (output?.kind === 'system') {
-        const missing = new Set<VoiceLanguage | undefined>()
-        for (const phrase of devicePhrases(message.text)) {
-          signal.throwIfAborted()
-          const voice = deviceVoice(phrase.language)
-          if (!voice) { missing.add(phrase.language); continue }
-          this.update({ outputLabel: outputLabel({ kind: 'system', voice }) })
-          await speakOnDevice({ ...message, text: phrase.text }, voice, signal, start)
-        }
-        if (missing.size && !signal.aborted) this.update({ outputError: [...missing].map(missingDeviceVoice).join('。') })
-      } else if (output?.kind === 'host') {
+      if (output) {
         const response = await voiceFetch('speech', { call: call.id!, message: message.id }, { signal })
         if (!response.body || response.headers.get('x-spirit-pcm-rate') !== String(PLAY_RATE)) throw new Error('无效的语音播放数据')
         await call.player.stream(response.body, signal, start)
@@ -272,33 +240,19 @@ export class VoiceTransport {
     } catch (error) {
       if (call.playback === playback) call.player.stop()
       if (!signal.aborted && this.call === call) {
-        let voice: SpeechSynthesisVoice | undefined
-        if (!started && host?.provider !== 'breezeblue' && call.preference === 'auto' && output?.kind === 'host') {
-          for (const phrase of devicePhrases(message.text)) {
-            voice = deviceVoice(phrase.language)
-            if (voice) break
-          }
-        }
-        if (host?.provider === 'breezeblue') {
-          const failure = breezeError(error)
-          if (failure.pause) {
-            call.output = undefined
-            const latest = call.pending.at(-1)
-            if (latest) this.update({ caption: latest.text })
-            for (const waiting of call.pending) this.media(call, waiting, 'end')
-            call.pending = []
-            if (call.input) this.update({ outputLabel: outputLabel(), outputError: failure.message })
-            else this.hangup(failure.message)
-          } else this.update({ outputError: failure.message })
-        } else if (voice) {
-          call.output = { kind: 'system', voice }
-          this.update({ outputLabel: outputLabel(call.output) })
-          retryOnDevice = true
-          call.pending.unshift(message)
-        } else this.update({ error: error instanceof Error ? error.message : '语音播放失败' })
+        const failure = breezeError(error)
+        if (failure.pause) {
+          call.output = undefined
+          const latest = call.pending.at(-1)
+          if (latest) this.update({ caption: latest.text })
+          for (const waiting of call.pending) this.media(call, waiting, 'end')
+          call.pending = []
+          if (call.input) this.update({ outputLabel: outputLabel(), outputError: failure.message })
+          else this.hangup(failure.message)
+        } else this.update({ outputError: failure.message })
       }
     } finally {
-      if (!retryOnDevice && this.call === call) this.media(call, message, 'end')
+      if (this.call === call) this.media(call, message, 'end')
       if (call.playback === playback) {
         call.playback = undefined
         if (this.call === call) {
@@ -349,21 +303,26 @@ export class VoiceTransport {
   private sendFrames(call: LiveCall, frames: Float32Array[]): void {
     if (this.call !== call) return
     call.recording = false
+    const capture = call.capture
+    if (!capture?.grant) return
+    const grant = capture.grant
     const id = crypto.randomUUID()
     const audio = encodeVoiceWav(frames, call.context.sampleRate)
     call.framesPending++
     this.update({ error: undefined }, 'transcribing')
     call.utterances = call.utterances.then(async () => {
-      if (call.abort.signal.aborted) return
-      const response = await voiceFetch('audio', { call: call.id!, request: id }, {
-        method: 'POST', signal: call.abort.signal, headers: { 'content-type': 'audio/wav' }, body: audio,
+      if (capture.stop.signal.aborted || this.call !== call || call.capture !== capture) return
+      const response = await voiceFetch('audio', { call: call.id!, request: id, grant }, {
+        method: 'POST', signal: capture.stop.signal, headers: { 'content-type': 'audio/wav' }, body: audio,
       })
-      const result = await response.json() as { text: string }
-      if (this.call === call) this.update(result.text
-        ? { heard: result.text, error: undefined }
-        : { heard: undefined, error: '没听清这句话，请再说一次。' })
+      const result = await response.json() as { text: string; sound?: string }
+      if (this.call === call && call.capture === capture) this.update({ heard: result.text || undefined,
+        sound: result.sound, error: result.text || result.sound ? undefined : '没听清这句话，请再说一次。' })
     }).catch(error => {
-      if (this.call === call) this.update({ error: error instanceof Error ? error.message : '语音转写失败' })
+      if (this.call === call && call.capture === capture) {
+        this.mute()
+        this.update({ error: error instanceof VoiceRequestError ? error.message : '语音输入已中止，请检查后重新开麦。' })
+      }
     }).finally(() => {
       call.framesPending--
       if (this.call === call) {
@@ -377,6 +336,8 @@ export class VoiceTransport {
     const call = this.call
     if (!call?.input || call.microphone || this.state.microphoneOpening) return
     const epoch = ++call.micEpoch
+    const capture: NonNullable<LiveCall['capture']> = { stop: new AbortController() }
+    call.capture = capture
     this.update({ microphoneOpening: true, error: undefined })
     let detector: SpeechDetector | undefined
     let stream: MediaStream | undefined
@@ -391,6 +352,11 @@ export class VoiceTransport {
         throw new Error('人声检测未能加载，请重新开麦')
       })
       if (this.call !== call || call.micEpoch !== epoch) { detector.close(); return }
+      const permission = await voiceFetch('unmute', { call: call.id! }, { method: 'POST', signal: capture.stop.signal })
+      const { grant } = await permission.json() as { grant?: string }
+      if (!grant) throw new Error('语音授权无效')
+      capture.grant = grant
+      if (this.call !== call || call.micEpoch !== epoch) { detector.close(); this.revoke(call, grant); return }
       const vad = detector
       const source = call.context.createMediaStreamSource(stream)
       const node = new AudioWorkletNode(call.context, 'spirit-mic'), sink = call.context.createGain()
@@ -414,7 +380,7 @@ export class VoiceTransport {
     } catch (error) {
       detector?.close()
       if (this.call === call && call.micEpoch === epoch) {
-        call.openingStream = undefined
+        this.releaseMic(call)
         stream?.getTracks().forEach(track => track.stop())
         const reason = error instanceof DOMException && error.name === 'NotAllowedError' ? '未获得麦克风权限'
           : error instanceof Error && error.message === '人声检测未能加载，请重新开麦' ? error.message : '无法打开麦克风'
@@ -423,8 +389,20 @@ export class VoiceTransport {
     }
   }
 
+  private revoke(call: LiveCall, grant: string) {
+    if (call.id && !call.abort.signal.aborted) {
+      void voiceFetch('mute', { call: call.id, grant }, { method: 'POST', keepalive: true }).catch(() => {
+        if (this.call === call) this.hangup('无法确认关麦，已挂断')
+      })
+    }
+  }
+
   private releaseMic(call: LiveCall): void {
     call.micEpoch++
+    const capture = call.capture
+    call.capture = undefined
+    capture?.stop.abort()
+    if (capture?.grant) this.revoke(call, capture.grant)
     call.recording = false
     call.openingStream?.getTracks().forEach(track => track.stop())
     call.openingStream = undefined
@@ -461,7 +439,7 @@ export class VoiceTransport {
     this.sendHangup(call)
     void call.context.close().catch(() => {})
     this.update({ connected: false, listening: false, speaking: false, error: reason, outputError: undefined, outputLabel: undefined,
-      heard: undefined, caption: undefined, microphoneAvailable: undefined, microphoneOpening: undefined }, reason ? 'disconnected' : 'idle')
+      heard: undefined, sound: undefined, caption: undefined, microphoneAvailable: undefined, microphoneOpening: undefined }, reason ? 'disconnected' : 'idle')
   }
 }
 
@@ -484,31 +462,6 @@ function loadMicWorklet(call: LiveCall): Promise<void> {
     micWorklets.set(call.context, worklet)
   }
   return worklet
-}
-
-function VoiceSample({ src }: { src: string }) {
-  const audio = useRef<HTMLAudioElement>(null)
-  const [playing, setPlaying] = useState(false)
-  const [error, setError] = useState(false)
-  useEffect(() => {
-    const element = audio.current
-    return () => { if (element && !element.paused) element.pause() }
-  }, [])
-  const toggle = () => {
-    const element = audio.current
-    if (!element) return
-    setError(false)
-    if (element.paused) {
-      element.currentTime = 0
-      void element.play().catch(reason => { if (reason?.name !== 'AbortError') setError(true) })
-    } else element.pause()
-  }
-  return <>
-    <button type="button" onClick={toggle} aria-pressed={playing}>{playing ? '停止试听' : '试听小肥鱼声线'}</button>
-    <audio ref={audio} preload="none" src={src}
-      onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
-    {error && <span role="status">样音播放失败</span>}
-  </>
 }
 
 function BreezeKeySetup({ missing, save, refresh }: {
@@ -564,18 +517,6 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
   const [transport] = useState(() => new VoiceTransport(setState))
   const [preference, setPreference] = useState(loadOutputPreference)
   const [threshold, setThreshold] = useState(transport.thresholdDb)
-  const [systemVoice, setSystemVoice] = useState<SpeechSynthesisVoice>()
-  useEffect(() => {
-    const update = () => setSystemVoice(deviceVoice())
-    const synth = window.speechSynthesis
-    synth?.addEventListener('voiceschanged', update)
-    window.addEventListener('focus', update)
-    update()
-    return () => {
-      synth?.removeEventListener('voiceschanged', update)
-      window.removeEventListener('focus', update)
-    }
-  }, [])
   useEffect(() => {
     if (!active) { transport.hangup(); return }
     const controller = new AbortController()
@@ -590,26 +531,24 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
   useEffect(() => { onCallChange?.(state) }, [onCallChange, state])
   const { availability, connected } = state
   const hostOutput = availability?.output ?? undefined
-  const breeze = expectsBreeze(availability)
   const missingKey = availability?.setup?.kind === 'breeze-key'
-  const selected = chooseOutput(preference, !!hostOutput, hostOutput, systemVoice, breeze)
-  const noDeviceVoice = missingDeviceVoice()
-  const transcriptionOnly = !selected && (preference === 'auto' || preference === 'input') && !!availability?.input
-  const canConnect = active && !!availability?.active && (!!selected || transcriptionOnly)
-  const sample = selected?.kind === 'host' && hostOutput?.provider !== 'breezeblue'
-    && hostOutput?.location === 'host-local' && hostOutput.voice === 'xiaoyu'
-    ? hostOutput.model === 'jingshen-light' ? 'xiaoyu-light-preview.mp3'
-      : hostOutput.model === 'jingshen-character' ? 'xiaoyu-preview.mp3' : undefined
-    : undefined
+  const selected = chooseOutput(preference, hostOutput)
+  const transcriptionOnly = !selected && !!availability?.input
+  const canConnect = active && !!availability?.active && !!availability.consent && (!!selected || transcriptionOnly)
   const error = [state.outputError, state.error].filter(Boolean).join(' ')
   const idle = !connected && state.phase !== 'connecting' && active
-  const showBreezeSetup = breeze && (idle || connected && preference !== 'system' && !!state.outputError)
+  const showBreezeSetup = idle || connected && !!state.outputError
   const micOn = state.listening || state.microphoneOpening
   return <div className="spirit-voice">
     <p className="spirit-voice-status" data-error={!!error || undefined} role="status">
       {error || (!active ? '当前无法通话' : state.microphoneOpening && !state.speaking ? '正在打开麦克风' : state.label)}
+      {idle && availability?.active && <span className="spirit-voice-consent">
+        {availability.input ? `开麦发送至 ${availability.input.name}，原话提交主会话，可能计费。` : availability.inputError}
+        {selected && ' Breeze 接收回复文字并计费。'}
+      </span>}
     </p>
     {connected && state.heard && <p className="spirit-voice-heard" title={state.heard}>刚听到：{state.heard}</p>}
+    {connected && state.sound && <p className="spirit-voice-heard" title={state.sound}>声音观察 · {state.sound}</p>}
     {connected && state.caption && <p className="spirit-voice-caption" aria-live="polite">精神：{state.caption}</p>}
     <div className="spirit-voice-controls">
       {connected || state.phase === 'connecting'
@@ -624,15 +563,14 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
         </>
         : <button type="button" data-action="connect" disabled={!canConnect} onClick={() => void transport.connect(preference)}>
           <MediaIcon name="phone" />
-          {transcriptionOnly ? '仅转写并开麦' : availability?.input ? '接通并开麦' : '接通语音'}
+          {availability?.input?.kind === 'gpt-transcribe' ? '同意独立转写并开麦' : transcriptionOnly ? '开麦并显示字幕' : availability?.input ? '接通并开麦' : '接通朗读'}
         </button>}
     </div>
     <section id={optionsId} className="spirit-voice-options" aria-label="语音选项" hidden={!optionsOpen}>
       <h2>语音选项</h2>
       {optionsOpen && <>
         {idle && <div className="spirit-voice-option-actions">
-          <button type="button" onClick={() => { setSystemVoice(deviceVoice()); void transport.check() }}>检查语音</button>
-          {sample && <VoiceSample key={sample} src={`/personal-spirit/assets/voice/${sample}`} />}
+          <button type="button" onClick={() => void transport.check()}>检查语音</button>
         </div>}
         {(idle || connected) && availability && <div className="spirit-voice-providers">
           {availability.input && <label>开口阈值 <input type="range" min="-54" max="-24" step="1" value={threshold}
@@ -647,17 +585,12 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
             setPreference(value)
             try { window.localStorage.setItem(preferenceKey, value) } catch { /* Preferences still apply to the current view. */ }
           }}>
-            <option value="auto">自动选择</option>
-            <option value="host" disabled={!hostOutput && preference !== 'host'}>宿主语音合成</option>
-            <option value="system" disabled={!systemVoice && preference !== 'system'}>设备朗读</option>
-            <option value="input" disabled={!availability.input && preference !== 'input'}>仅语音转写</option>
+            <option value="auto">Breeze 朗读（未配置时仅字幕）</option>
+            <option value="input">仅字幕</option>
           </select></label>
-          {idle && (selected ? <span>通话声线 · {outputLabel(selected)}</span>
-            : <span>{transcriptionOnly ? '仅语音转写' : preference === 'system' ? noDeviceVoice
-              : missingKey ? 'BreezeBlue 朗读未配置' : preference === 'host' ? '宿主语音合成未配置' : '当前没有可用的通话语音'}</span>)}
-          {idle && !systemVoice && preference !== 'system' && !breeze && <span>{noDeviceVoice}</span>}
-          {availability.input ? <span>转写 · {availability.input.name}（{availability.input.location === 'host-local' ? '宿主本机' : '远端服务'}）</span>
-            : <span>未配置语音转写</span>}
+          {idle && <span>通话输出 · {outputLabel(selected)}</span>}
+          {availability.input ? <span>输入 · {availability.input.name} · 主会话 {availability.input.model}</span>
+            : <span>{availability.inputError ?? '未配置云端语音输入'}</span>}
         </div>}
         {showBreezeSetup && <div className="spirit-voice-setup">
           {missingKey ? <p>在 Harness 凭据中保存 <code>BREEZE_API_KEY</code>，再点「检查语音」。请勿把密钥发到聊天中。</p>

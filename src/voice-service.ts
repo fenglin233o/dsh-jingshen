@@ -1,12 +1,15 @@
-import { randomUUID } from 'node:crypto'
+import { AudioUnavailable, changed } from './cloud-audio.ts'
+import type { MediaRoute } from './media-route.ts'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { BUNDLED_VOICE_MODEL, MAX_WAV_BYTES, RECORD_RATE, speechLanguage, type VoiceAvailability, type VoiceDelivery, type VoiceEvent, type VoiceMessage } from './voice-protocol.ts'
+import { MAX_WAV_BYTES, RECORD_RATE, speechLanguage, type VoiceAvailability, type VoiceDelivery, type VoiceEvent, type VoiceMessage } from './voice-protocol.ts'
 import { VoiceProviderDiscovery, type VoiceProviders } from './voice-providers.ts'
 import type { VoiceCut, VoiceSource } from './voice-native.ts'
 
 export interface VoiceOptions {
   ctx: Context
   checkActive(): void
+  selected?(): MediaRoute | undefined
   submit(input: { requestId: string; text: string }, signal: AbortSignal, accepted: (id: string) => void): Promise<unknown>
   onPlaying?(message: VoiceMessage): () => void
   cutGeneration?(cut: VoiceCut): void
@@ -28,6 +31,10 @@ type Call = {
   playback?: { sequence: number; abort: AbortController }
   media?: { id: string; finish: () => void }
   transcription?: AbortSignal
+  mic?: { id: string; stop: AbortController }
+  heard?: { source: string; sound: string; at: number; owner?: string }
+  seen: Set<string>
+  check(): void
 }
 const MAX_MESSAGES = 32
 const MAX_PENDING_BYTES = 8 * 1024 * 1024
@@ -43,37 +50,6 @@ export function validateVoiceWav(audio: Uint8Array<ArrayBuffer>): void {
     || wave.readUInt16LE(32) !== 2 || wave.readUInt16LE(34) !== 16 || wave.readUInt32LE(40) !== wave.length - 44) {
     throw new Error('无法读取这段麦克风录音')
   }
-}
-
-function speechChunks(text: string, limit: number): string[] {
-  const chunks: string[] = []
-  let pending = ''
-  for (const sentence of text.match(/[^。！？!?；;\n]+[。！？!?；;\n]*|[。！？!?；;\n]+/gu) ?? []) {
-    if (pending.length + sentence.length > limit && pending) { chunks.push(pending); pending = '' }
-    if (sentence.length <= limit) {
-      pending += sentence
-      // Keep a brief interjection with the thought that follows. Start playback after the first spoken phrase.
-      if (!chunks.length && pending.length <= 110 && pending.replace(/[^\p{L}\p{N}]/gu, '').length >= 3) {
-        chunks.push(pending)
-        pending = ''
-      }
-      continue
-    }
-    const letters = [...sentence]
-    const stride = Math.min(750, limit)
-    for (let index = 0; index < letters.length;) {
-      let end = Math.min(index + stride, letters.length)
-      if (end < letters.length) {
-        for (let cut = end; cut > index + stride / 2; cut--) {
-          if (/[，,、\s]/u.test(letters[cut - 1]!)) { end = cut; break }
-        }
-      }
-      chunks.push(letters.slice(index, end).join(''))
-      index = end
-    }
-  }
-  if (pending) chunks.push(pending)
-  return chunks
 }
 
 function* breezeChunks(text: string): Iterable<string> {
@@ -101,101 +77,43 @@ function* breezeChunks(text: string): Iterable<string> {
   }
 }
 
-const mandarinWords = new Intl.Segmenter('zh', { granularity: 'word' })
-const primeSpeech = /[\p{Script=Han}a-z0-9]/iu
-const primeSpeechCharacters = /[\p{Script=Han}a-z0-9]/giu
-const primeSentenceEnd = /[。！？!?；;….\r\n]/u
-const primePunctuation = /[。！？!?；;….\r\n，、,:：]+[）】》」』”’"')\]]*[ \t]*/gu
-const joinedLatinText = /https?:\/\/[a-z0-9][a-z0-9./_~%?#@!$&'()*+=:;-]*[a-z0-9/#]|(?:[a-z]\.){2,}(?![a-z0-9])|[a-z0-9]+(?:(?:[.@:/_+'’-]|(?<=\d),(?=\d{3}(?:\D|$)))[a-z0-9]+)*/giu
-const mandarinNumber = /^[零〇一二两三四五六七八九十百千万亿]+$/u
-
-function* primeChunks(text: string): Iterable<string> {
-  // Keep email addresses, versions, numbers, and dotted abbreviations intact at a synthesis boundary.
-  const joined = new Set<number>()
-  for (const match of text.matchAll(joinedLatinText)) {
-    for (let i = match.index + 1; i < match.index + match[0].length; i++) joined.add(i)
-  }
-
-  const boundaries = new Map<number, 'word' | 'clause' | 'sentence'>()
-  for (const { segment, index, isWordLike } of mandarinWords.segment(text)) {
-    const end = index + segment.length
-    if (!isWordLike || joined.has(end)) continue
-    // The dictionary may separate a numeral from its classifier (for example, 一小段).
-    if (mandarinNumber.test(segment) && /^\p{Script=Han}/u.test(text.slice(end, end + 2))) continue
-    boundaries.set(end, 'word')
-  }
-  for (const match of text.matchAll(primePunctuation)) {
-    const end = match.index + match[0].length
-    if (!joined.has(match.index) && !joined.has(end)) {
-      boundaries.set(end, primeSentenceEnd.test(match[0]) ? 'sentence' : 'clause')
-    }
-  }
-  const ordered = [...boundaries].sort(([a], [b]) => a - b)
-  const maximum = 256 // LocalSpeech bounds each individual inference by UTF-16 length.
-  let index = 0
-  let spoken = 0
-  let previousLength = 0
-  for (let start = 0; start < text.length;) {
-    while (ordered[index] && ordered[index]![0] <= start) index++
-    const first = spoken === 0
-    // Give synthesis time to get ahead of playback before sending longer spans.
-    const budget = first ? 24 : spoken === 1 ? Math.min(21, Math.max(9, previousLength + 5))
-      : spoken === 2 ? Math.min(32, Math.max(20, previousLength + 12)) : 52
-    const limit = start + budget
-    const naturalFloor = start + Math.ceil(budget * 0.6)
-    let end = Math.min(limit, text.length)
-    let cursor = index
-    let word: number | undefined
-    let natural: number | undefined
-    for (; ordered[cursor] && ordered[cursor]![0] <= limit; cursor++) {
-      const [position, kind] = ordered[cursor]!
-      if (first) {
-        // A brief interjection should travel with the words that follow it.
-        const count = text.slice(start, position).normalize('NFKC').match(primeSpeechCharacters)?.length ?? 0
-        if (count < 3) continue
-        if (kind === 'sentence') {
-          natural = position
-          break
-        }
-        if (kind === 'clause' && position >= start + 8 && !natural) natural = position
-        if (position <= start + 18 || word === undefined) word = position
-      } else {
-        if (kind !== 'word' && position >= naturalFloor) natural = position
-        word = position
-      }
-    }
-    if (first && natural !== undefined) end = natural
-    else if (end < text.length) {
-      const next = ordered[cursor]?.[0] ?? text.length
-      end = natural ?? word ?? (next <= start + maximum ? next : end)
-      // Pathological unbroken tokens still need a bounded request. Keep a surrogate pair together.
-      if (/[\uDC00-\uDFFF]/u.test(text[end] ?? '')) end--
-    }
-    if (text.length <= start + maximum && !primeSpeech.test(text.slice(end).normalize('NFKC'))) end = text.length
-    const phrase = text.slice(start, end)
-    start = end
-    const pronounceable = phrase.normalize('NFKC').match(primeSpeechCharacters)?.length ?? 0
-    if (pronounceable) {
-      yield phrase
-      previousLength = pronounceable
-      spoken++
-    }
-  }
-}
-
 /** Voice belongs to the currently joined call and only observes committed delivery. */
 export class VoiceService {
   private readonly calls = new Map<string, Call>()
   private readonly providers: VoiceProviderDiscovery
   private closed = false
+  private generation: string = randomUUID()
+
+  private async detect() {
+    const generation = this.generation
+    const route = this.options.selected?.()
+    const key = (current?: MediaRoute) => JSON.stringify([current?.provider, current?.model, current?.reasoningEffort])
+    const selected = key(route)
+    const check = () => {
+      if (generation !== this.generation || selected !== key(this.options.selected?.())) throw new AudioUnavailable(changed)
+    }
+    const providers = await this.providers.detect(route, check)
+    check()
+    const consent = createHash('sha256').update(JSON.stringify([generation, selected, providers.input?.info, providers.output?.info])).digest('hex')
+    return { providers, consent, check }
+  }
+
+  invalidate() {
+    this.pause(changed)
+  }
+
+  hearing() {
+    return [...this.calls.values()].flatMap(call => call.heard && Date.now() - call.heard.at < 60_000 ? [call.heard] : [])
+  }
+
 
   constructor(private readonly options: VoiceOptions) { this.providers = new VoiceProviderDiscovery(options.ctx) }
 
   async availability(): Promise<VoiceAvailability> {
-    const providers = await this.providers.detect()
+    const { providers, consent } = await this.detect()
     let active = !this.closed
     try { this.options.checkActive() } catch { active = false }
-    return { input: providers.input?.info ?? null, output: providers.output?.info ?? null, active,
+    return { consent, inputError: providers.inputError, input: providers.input?.info ?? null, output: providers.output?.info ?? null, active,
       ...(providers.setup && { setup: providers.setup }) }
   }
 
@@ -204,16 +122,28 @@ export class VoiceService {
     this.options.checkActive()
   }
 
-  async open(): Promise<{ id: string; input: boolean; neural: boolean; output: VoiceAvailability['output']; setup?: VoiceAvailability['setup'] }> {
+  async open(permission?: { consent?: string; input?: string; output?: string }): Promise<{ id: string; input: boolean; neural: boolean; output: VoiceAvailability['output']; setup?: VoiceAvailability['setup'] }> {
     this.requireActive()
-    const providers = await this.providers.detect()
+    const { providers, consent, check } = await this.detect()
+    // A stale web client must never acquire cloud permissions from the old zero-argument call.
+    if (permission?.input || permission?.output) {
+      if (permission.consent !== consent || permission.input && permission.input !== providers.input?.info.kind
+        || permission.output && permission.output !== providers.output?.info.provider) throw new AudioUnavailable(changed)
+    }
+    if (!permission?.input) providers.input = null
+    if (!permission?.output) providers.output = null
     this.requireActive()
     if (this.calls.size >= 3) throw new Error('通话连接已满，请先挂断其他窗口')
     const id = randomUUID()
     const attachBy = setTimeout(() => this.hangup(id, '连接已过期'), 15_000)
     attachBy.unref()
-    this.calls.set(id, { id, providers, attachBy, messages: new Map(), recent: new Map(), pendingBytes: 0,
-      inputs: new Map(), sequence: 0, discardedThrough: 0, abort: new AbortController() })
+    const abort = new AbortController()
+    this.calls.set(id, { id, providers, attachBy, check, seen: new Set(), messages: new Map(), recent: new Map(), pendingBytes: 0,
+      inputs: new Map(), sequence: 0, discardedThrough: 0, abort })
+    if (providers.input?.watch) {
+      const ended = () => { if (!abort.signal.aborted) this.hangup(id, changed) }
+      void providers.input.watch(abort.signal).then(ended, ended)
+    }
     return { id, input: !!providers.input, neural: !!providers.output, output: providers.output?.info ?? null,
       ...(providers.setup && { setup: providers.setup }) }
   }
@@ -222,6 +152,7 @@ export class VoiceService {
     this.requireActive()
     const call = this.calls.get(id)
     if (!call) throw new Error('通话已结束，请重新接通')
+    call.check()
     return call
   }
 
@@ -251,28 +182,54 @@ export class VoiceService {
     }
   }
 
-  async input(id: string, requestId: string, audio: Uint8Array<ArrayBuffer>, caller: AbortSignal): Promise<{ text: string }> {
+  unmute(id: string) {
     const call = this.requireCall(id)
-    if (!call.receive || !call.providers.input) throw new Error('当前通话没有可用的语音转写')
-    if (call.transcription) throw new Error('上一段语音仍在转写中')
+    if (!call.receive || !call.providers.input) throw new Error('当前通话没有授权语音输入')
+    call.mic?.stop.abort()
+    call.mic = { id: randomUUID(), stop: new AbortController() }
+    return { grant: call.mic.id }
+  }
+
+  mute(id: string, grant: string) {
+    const call = this.requireCall(id)
+    if (!call.mic || grant !== call.mic.id) return
+    call.mic.stop.abort()
+    call.mic = undefined
+    call.heard = undefined
+  }
+
+  async input(id: string, requestId: string, audio: Uint8Array<ArrayBuffer>, caller: AbortSignal, grant: string) {
+    const call = this.requireCall(id)
+    if (!call.receive || !call.providers.input || !call.mic || call.mic.id !== grant) throw new Error('麦克风授权已结束')
+    if (call.transcription) throw new Error('上一段语音仍在处理中')
     validateVoiceWav(audio)
-    const signal = AbortSignal.any([call.abort.signal, caller])
+    if (call.seen.has(requestId)) throw new Error('录音已提交，不重复发送')
+    if (call.seen.size >= 4096) throw new Error('请重新接通后再发言')
+    call.seen.add(requestId)
+    const signal = AbortSignal.any([call.abort.signal, call.mic.stop.signal, caller, AbortSignal.timeout(60_000)])
     call.transcription = signal
+    const input = call.providers.input
     try {
       signal.throwIfAborted()
-      const text = (await call.providers.input.transcribe(audio, signal)).trim()
+      const result = await input.hear(audio, signal)
       signal.throwIfAborted()
-      this.requireActive()
-      if (/<unk>/iu.test(text)) return { text: '' }
-      const transcript = text.slice(0, 8_000)
-      if (!/[\p{L}\p{N}]/u.test(transcript)) return { text: '' }
-      await this.options.submit({ requestId: `voice:${requestId}`, text: transcript }, signal, messageId => {
+      this.requireCall(id)
+      const text = result.text.trim()
+      const sound = result.sound?.trim()
+      call.heard = sound ? { source: input.info.model, sound, at: Date.now() } : undefined
+      if (/<unk>/iu.test(text) || !/[\p{L}\p{N}]/u.test(text)) return { text: '', sound }
+      await this.options.submit({ requestId: `voice:${requestId}`, text }, signal, messageId => {
         if (signal.aborted) return
+        if (call.heard) call.heard.owner = messageId
         call.inputs.set(requestId, messageId)
         const oldest = call.inputs.keys().next()
         if (call.inputs.size > MAX_MESSAGES && !oldest.done) call.inputs.delete(oldest.value)
       })
-      return { text: transcript }
+      return { text, sound }
+    } catch (error) {
+      if (call.mic?.id === grant) this.mute(id, grant)
+      if (error instanceof AudioUnavailable) throw error
+      throw new Error('语音请求已中止或未确认提交。请先检查主会话。')
     } finally { if (call.transcription === signal) call.transcription = undefined }
   }
 
@@ -287,22 +244,16 @@ export class VoiceService {
     if (!call.receive || !call.providers.output) throw new Error('当前通话没有可用的神经语音')
     caller.throwIfAborted()
     const message = this.message(call, messageId)
-    const { info } = call.providers.output
     const language = speechLanguage(message.text)
-    if (info.provider === 'breezeblue') {
-      // Claim before touching any existing playback. Concurrent reads must issue only one billable request.
-      if (message.breezeRequested) throw new Error('本次通话已经请求过这条回复的语音')
-      message.breezeRequested = true
-    }
+    // Claim before touching any existing playback. Concurrent reads must issue only one billable request.
+    if (message.breezeRequested) throw new Error('本次通话已经请求过这条回复的语音')
+    message.breezeRequested = true
     call.playback?.abort.abort()
     const playback = { sequence: message.sequence, abort: new AbortController() }
     call.playback = playback
     const signal = AbortSignal.any([call.abort.signal, playback.abort.signal, caller])
     try {
-      const chunks = info.provider === 'breezeblue' ? breezeChunks(message.text)
-        : info.model === BUNDLED_VOICE_MODEL ? primeChunks(message.text)
-          : speechChunks(message.text, info.model === 'jingshen-character' ? 80 : 1000)
-      for (const text of chunks) {
+      for (const text of breezeChunks(message.text)) {
         signal.throwIfAborted()
         this.requireActive()
         const stream = await call.providers.output.stream({ id: message.id, text, tone: message.tone }, signal, language)
@@ -376,6 +327,7 @@ export class VoiceService {
   }
 
   pause(reason = '精神已暂停，通话已挂断'): void {
+    this.generation = randomUUID()
     for (const id of this.calls.keys()) this.hangup(id, reason)
   }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Controlled integration test against the real Harness 0.2.2-rc.5 host.
+ * Controlled integration test against the real Harness 0.3.0-rc.5 host.
  * This file is both a CLI driver and a test-only Cordis companion plugin.
  * Its local deterministic adapter emits protocol fixtures, not model reasoning.
  * No provider account, paid request, or external message is used.
@@ -10,10 +10,12 @@
  * Build Spirit first. The driver snapshots the package and uses an isolated DSH_HOME.
  */
 import assert from 'node:assert/strict'
+import { testLogin } from './host-login.mjs'
+let cookie
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdirSync, readFileSync, writeFileSync, existsSync, cpSync, symlinkSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, readdirSync, appendFileSync, existsSync, cpSync, symlinkSync, rmSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -59,7 +61,8 @@ function fixtureInput(message) {
 
 export const name = 'spirit-runtime-fixture'
 export const inject = ['llm', 'agents', 'agentPresets', 'agentTeams', 'subagents', 'jobs', 'permissionPresets', 'sandboxPolicy', 'sessionController',
-  'sessionPersistence', 'workspaceRegistry', 'approval', 'webServer', 'attachments']
+  'sessionPersistence', 'workspaceRegistry', 'approval', 'webServer', 'attachments',
+  ...(process.env.SPIRIT_TEST_WORLD === '1' ? ['mcpManager', 'im', 'imConnector', 'satori'] : [])]
 
 /** Test-only surface: authenticated loopback input and observation, never tools.execute(). */
 export async function apply(ctx) {
@@ -70,6 +73,7 @@ export async function apply(ctx) {
   const { LlmAdapter, LlmError, createUserMessage } = await import(pathToFileURL(requireRuntime.resolve('@deepseek-ai/dsh-llm')).href)
   const { setSandboxMode } = await import(pathToFileURL(requireRuntime.resolve('@deepseek-ai/dsh-sandbox-policy')).href)
   const { setApprovalPolicy } = await import(pathToFileURL(requireRuntime.resolve('@deepseek-ai/dsh-user-approval')).href)
+  const world = process.env.SPIRIT_TEST_WORLD === '1' && await (await import('./world-runtime.mjs')).worldFixture(ctx)
   const trace = [], lifecycle = [], published = [], pending = new Map(), heldStreams = new Map()
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') {
@@ -122,7 +126,7 @@ export async function apply(ctx) {
     [/[帮幫]我.*check the calendar.*告[诉訴]我[几幾][点點]/iu, '我会 check the calendar，然后告诉你时间。'],
   ]
   const models = ['fixture-one', 'fixture-two'].map(id => ({ provider: PROVIDER, id, name: `Deterministic protocol fixture: ${id}`,
-    inputModalities: visionFixture ? ['text', 'image'] : ['text'], context: { contextWindow: 1_000_000 }, defaultMaxTokens: 4096,
+    inputModalities: visionFixture && id === 'fixture-one' ? ['text', 'image'] : ['text'], context: { contextWindow: 1_000_000 }, defaultMaxTokens: 4096,
     reasoning: { efforts: [{ id: 'low', name: 'Fixture low' }, { id: 'high', name: 'Fixture high' }], defaultEffort: 'low' } }))
   class FixtureAdapter extends LlmAdapter {
     providerInfo() { return { id: PROVIDER, name: 'Local deterministic integration fixture' } }
@@ -166,7 +170,10 @@ export async function apply(ctx) {
       const working = contextLine && JSON.parse(contextLine)
       const seen = new Set(options.messages.flatMap(message => message.content ?? []).filter(part => part.type === 'tool-call').map(part => part.id))
       let next
-      if (input?.packet && autonomyBehavior === 'ack') {
+      if (world && options.messages.some(m => m.source?.kind === 'im')) {
+        next = [{ name: 'im_history', id: 'test-im-history', args: {} },
+          { name: 'im_send', id: 'test-im-denied', args: { text: 'FAKE_ADAPTER_ONLY' } }].find(call => !seen.has(call.id))
+      } else if (input?.packet && autonomyBehavior === 'ack') {
         const id = callId(input.packet.dispatchId, 0)
         if (!seen.has(id)) next = { id, name: toolName('decide'), args: { opportunityId: input.packet.opportunity.id,
           dispatchId: input.packet.dispatchId, decision: 'refrain', reason: '确定性运行时测试记录了显式回执；这不代表真实模型已经学习或判断了事情' } }
@@ -202,6 +209,15 @@ export async function apply(ctx) {
         ...(input?.script?.probe ? { sawProbe: options.messages.some(message => message !== latest && textOf(message).includes(input.script.probe)) } : {}),
         ...(heldId ? { hold: true } : {}) })
       if (trace.length > 2000) trace.shift()
+      if (options.purpose === 'jingshen-vision') {
+        assert(nativeImages.length && nativeImages.every(image => image.bytes > 0))
+        const block = { type: 'text', text: 'Controlled image protocol test. No scene interpretation.' }
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: block.text }
+        yield { type: 'block-end', index: 0, block }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+        return
+      }
       let blockIndex = 0
       if (input?.script?.privateProbe) {
         const text = input.script.privateProbe
@@ -248,8 +264,13 @@ export async function apply(ctx) {
       }
       const ordinaryReply = !input && latest && mediaFixture
         ? mediaFixture.find(([pattern]) => pattern.test(textOf(latest)))?.[1] : undefined
+      // Test-only literal reader. It has no database access, does not search prior
+      // messages for the answer and cannot infer the meaning of the question.
+      const query = process.env.SPIRIT_TEST_MEMORY === '1' && latest && /^复现〔(.+)〕$/.exec(textOf(latest))
+      const ids = query && working?.byName?.[query[1]]
+      const answer = query ? ids?.length ? working.recollection[ids[0]].statement ?? '依据已改变，不能沿用' : '没有现行记录' : undefined
       const block = next ? { type: 'tool-call', id: next.id, name: next.name, arguments: JSON.stringify(next.args) }
-        : { type: 'text', text: input?.script?.reply ?? ordinaryReply ?? 'Controlled runtime fixture settled. No live-model reasoning was exercised.' }
+        : { type: 'text', text: input?.script?.reply ?? ordinaryReply ?? answer ?? 'Controlled runtime fixture settled. No live-model reasoning was exercised.' }
       yield { type: 'block-start', index: blockIndex, blockType: block.type }
       yield next ? { type: 'tool-call-delta', index: blockIndex, id: block.id, name: block.name, argumentsDelta: block.arguments }
         : { type: 'text-delta', index: blockIndex, text: block.text }
@@ -258,6 +279,8 @@ export async function apply(ctx) {
       yield { type: 'finish', reason: { kind: next ? 'tool-calls' : 'stop' } }
     }
   }
+  if (visionFixture) ctx.llm.registerConfigurableProviders([{ provider: PROVIDER, displayName:'Synthetic image transport',
+    settingsNs:'llm-pi-ai', settingsPath:[], defaultBaseURL:'https://fixture.invalid' }])
   ctx.llm.registerAdapter([PROVIDER], new FixtureAdapter())
   if (process.env.SPIRIT_TEST_NATIVE_APPROVAL_UI !== '1') ctx.on('approval/request', (request, _next) => new Promise(resolveAnswer => {
     const id = randomUUID(), item = { id, sessionId: request.agent?.id, toolName: request.toolName,
@@ -304,6 +327,7 @@ export async function apply(ctx) {
       || req.headers.origin && req.headers.origin !== origin) { json(res, 403, { error: 'Fixture local authorization required' }); return }
     try {
       const url = new URL(req.url, origin), route = url.pathname.slice('/__spirit-fixture'.length)
+      if (world && req.method === 'POST' && route === '/world') return json(res, 200, await world(await readBody(req)))
       if (req.method === 'GET' && route === '/ready') return json(res, 200, { ready: true, provider: PROVIDER, providers: ctx.llm.listProviders() })
       if (req.method === 'GET' && route === '/trace') return json(res, 200, { trace, lifecycle, published, held: [...heldStreams.keys()], pending: [...pending.values()].map(value => value.item) })
       if (req.method === 'GET' && route === '/native-remote-events') {
@@ -327,8 +351,7 @@ export async function apply(ctx) {
       }
       if (req.method === 'GET' && route === '/roster') {
         const agent = await agentFor(url.searchParams.get('sessionId'))
-        const toolSet = await agent.ctx.tools.resolve({ agent, modelSelection: agent.model.current(), signal: AbortSignal.timeout(10_000) })
-        try { return json(res, 200, { tools: [...toolSet.view(agent).keys()] }) } finally { toolSet.dispose() }
+        return json(res, 200, { tools: agent.ctx.tools.getAll(agent).map(tool => tool.name) })
       }
       if (req.method === 'GET' && route === '/sessions') return json(res, 200, await ctx.sessionController.list({}, new AbortController().signal))
       if (req.method === 'GET' && route === '/presets') return json(res, 200, await ctx.agentPresets.remoteExportList())
@@ -431,12 +454,12 @@ function findSessionId(value) {
   return [...flatten(value)].find(item => typeof item.sessionId === 'string')?.sessionId
 }
 
-export async function installWebProfile({ binary, home, profileName, scratch, snapshot }) {
+export async function installWebProfile({ binary, home, profileName, scratch, snapshot, archive }) {
   const run = promisify(execFile)
-  const options = { cwd: scratch, env: { ...process.env, DSH_HOME: home, npm_config_offline: 'true', DSH_TELEMETRY_DISABLED: '1' },
+  const options = { cwd: scratch, env: { ...process.env, DSH_HOME: home, npm_config_offline: archive ? process.env.npm_config_offline ?? 'false' : 'true', DSH_TELEMETRY_DISABLED: '1' },
     timeout: 45_000, maxBuffer: 2_000_000 }
   await run(process.execPath, [binary, '--profile', profileName, '--from-default-profile', 'web', '--dump-config'], options)
-  await run(process.execPath, [binary, 'plugin', '--profile', profileName, 'add', `link:${snapshot}`], options)
+  await run(process.execPath, [binary, 'plugin', '--profile', profileName, 'add', archive ?? `link:${snapshot}`], options)
 }
 
 async function main() {
@@ -445,10 +468,10 @@ async function main() {
   const scratch = resolve(args.scratch ?? `/tmp/spirit-runtime-validation-${Date.now()}`)
   const packageSource = resolve(args.package ?? PACKAGE)
   const suite = args.suite ?? 'default'
-  assert(['default', 'open-activity', 'mediation', 'chat', 'voice', 'approval-ui'].includes(suite), `Unknown runtime suite ${suite}`)
+  assert(['default', 'open-activity', 'mediation', 'chat', 'voice', 'approval-ui', 'world', 'memory', 'presentation', 'activation'].includes(suite), `Unknown runtime suite ${suite}`)
   const reportPath = join(scratch, 'report.json'), addressFile = join(scratch, 'runtime-address.json')
   const runtimeVersion = JSON.parse(readFileSync(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'))).version
-  assert.equal(runtimeVersion, '0.2.2-rc.5', 'This controlled integration test targets an exact Harness generation')
+  assert.equal(runtimeVersion, '0.3.0-rc.5', 'This controlled integration test targets an exact Harness generation')
   assert(existsSync(join(packageSource, 'lib/index.js')), 'Build Spirit before running runtime-smoke.mjs')
   const packageManifest = JSON.parse(readFileSync(join(packageSource, 'package.json')))
   const packageName = packageManifest.name
@@ -464,15 +487,28 @@ async function main() {
   }
   mkdirSync(join(snapshot, 'node_modules'), { recursive: true })
   symlinkSync(join(runtime, 'node_modules/@deepseek-ai'), join(snapshot, 'node_modules/@deepseek-ai'), 'dir')
-  for (const dependency of ['zod', 'proper-lockfile', '@mediapipe']) symlinkSync(join(packageSource, 'node_modules', dependency), join(snapshot, 'node_modules', dependency), 'dir')
+  for (const dependency of ['zod', 'proper-lockfile']) symlinkSync(join(packageSource, 'node_modules', dependency), join(snapshot, 'node_modules', dependency), 'dir')
   const binary = join(runtime, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
-  await installWebProfile({ binary, home, profileName: 'spirit-runtime-test', scratch, snapshot })
+  const archive = args.archive && resolve(args.archive)
+  if (archive) assert(['presentation', 'memory', 'world'].includes(suite), 'Use a supported isolated package suite')
+  await installWebProfile({ binary, home, profileName: 'spirit-runtime-test', scratch, snapshot, archive })
+  if (archive) {
+    const installed = join(profile, 'node_modules', packageName)
+    build.archive = createHash('sha256').update(readFileSync(archive)).digest('hex')
+    for (const file of ['lib/index.js', 'lib/client.js', 'package.json']) {
+      const digest = root => createHash('sha256').update(readFileSync(join(root, file))).digest('hex')
+      assert.equal(digest(installed), digest(packageSource), 'Installed file does not match the candidate ' + file)
+    }
+  }
   writeFileSync(join(profile, 'cordis.patch.yml'), [
     '- id: dsh-spirit', '  config:', `    stateDir: ${JSON.stringify(state)}`, '    concurrency: 2',
     `    openIntervalMinutes: ${['open-activity', 'chat'].includes(suite) ? 0.05 : 0}`,
     '- id: agent-default-model', '  config:', `    provider: ${PROVIDER}`, '    model: fixture-one', '    reasoningEffort: low',
     ...['llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'session-title-llm'].flatMap(id => [`- id: ${id}`, '  disabled: true']),
-    '- insert:', '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(join(snapshot, 'tests/runtime-smoke.mjs'))}`, '',
+    '- insert:',
+    ...(suite === 'world' ? ['cordis-plugin-im-core', 'dsh-im', 'dsh-im-connector'].flatMap(name => [
+      `    - id: test-${name}`, `      name: ${JSON.stringify(join(runtime, 'node_modules/@deepseek-ai', name, 'lib/index.js'))}`]) : []),
+    '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(join(snapshot, 'tests/runtime-smoke.mjs'))}`, '',
   ].join('\n'))
   const token = randomBytes(32).toString('hex'), checks = [], nativeArtifacts = []
   let child, origin, browserUrl, bootNumber = 0, processError
@@ -480,7 +516,7 @@ async function main() {
   const request = async (route, data, fixture = true) => {
     const response = await fetch(`${origin}${fixture ? '/__spirit-fixture' : '/personal-spirit/api'}${route}`, {
       method: data === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(45_000),
-      headers: { authorization: `Bearer ${token}`, 'x-personal-spirit': '1', ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
+      headers: { cookie, authorization: `Bearer ${token}`, 'x-personal-spirit': '1', ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(data === undefined ? {} : { body: JSON.stringify(data) }),
     })
     const value = await response.json()
@@ -525,15 +561,20 @@ async function main() {
     finally { clearTimeout(timeout); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') }
   }
   const boot = async () => {
+    browserUrl = undefined
     bootNumber++; rmSync(addressFile, { force: true }); processError = undefined
     const log = join(scratch, `host-${bootNumber}.log`)
-    child = spawn(process.execPath, [binary, '--profile', 'spirit-runtime-test', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+    const prefix = suite === 'activation' ? [join(snapshot, 'scripts/run.mjs'), '--state-dir', state, '--', process.execPath] : []
+    if (suite === 'approval-ui') prefix.push('--import',join(snapshot,'tests/fixtures/cloud-wire.mjs'))
+    child = spawn(process.execPath, [...prefix, binary, '--profile', 'spirit-runtime-test', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
       cwd: scratch, env: { ...process.env, DSH_HOME: home, SPIRIT_TEST_RUNTIME: runtime, SPIRIT_TEST_TOKEN: token, SPIRIT_TEST_ADDRESS_FILE: addressFile,
-        SPIRIT_TEST_NATIVE_APPROVAL_UI: suite === 'approval-ui' ? '1' : '0' },
+        ...(suite === 'approval-ui' ? { BREEZE_API_KEY: 'fixture-no-speech-permitted', SPIRIT_TEST_WIRE: join(scratch,'controlled.ndjson') } : {}),
+        SPIRIT_TEST_MEMORY: suite === 'memory' ? '1' : '0',
+        SPIRIT_TEST_WORLD: suite === 'world' ? '1' : '0', SPIRIT_TEST_NATIVE_APPROVAL_UI: suite === 'approval-ui' ? '1' : '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let output = ''
-    const append = chunk => { output += chunk; writeFileSync(log, output); browserUrl ??= /^dsh web: (https?:\/\/\S+)$/m.exec(output)?.[1] }
+    const append = chunk => { output += chunk; writeFileSync(log, output.replace(/token=[A-Za-z0-9_-]+/g, 'token=[redacted]')); browserUrl = [...output.matchAll(/^dsh web: (https?:\/\/\S+)$/gm)].at(-1)?.[1] }
     child.stdout.on('data', append); child.stderr.on('data', append)
     child.once('error', error => { processError = error })
     await poll(() => {
@@ -543,6 +584,7 @@ async function main() {
       origin = JSON.parse(readFileSync(addressFile)).origin
       return true
     }, 'fixture host startup', 60_000)
+    cookie = await testLogin(await poll(() => browserUrl, 'Web login'), origin)
     await poll(async () => { const value = await request('/state', undefined, false); return value.mainId && value }, 'Spirit full mount', 45_000)
     return request('/state', undefined, false)
   }
@@ -550,13 +592,133 @@ async function main() {
     let panel = await boot(), mainId = panel.mainId
     const ready = await request('/ready')
     assert.deepEqual(ready.providers.map(value => value.id), [PROVIDER], 'Only the no-network fixture provider is registered')
+    if (suite === 'activation') {
+      const read = file => JSON.parse(readFileSync(file, 'utf8'))
+      const supervisor = join(state, 'activation/supervisor.json')
+      await poll(() => read(supervisor).state === 'running', 'supervised initial startup')
+      await request('/permissions', { mode: 'full' }, false)
+      const original = read(addressFile)
+      const begin = (await run(mainId, 'jingshen_change', { action: 'begin', targets: ['spirit'], reason: '验证实际监督加载和行为',
+        priorLimitations: '源码文件写入不代表运行进程已加载', criteria: ['新进程的行为标识与启动回执一致'] })).result
+      const entry = 'lib/index.js', candidate = join(begin.targets[0].candidateDirectory, entry)
+      const marker = join(scratch, 'loaded-pid.json')
+      assert(resolve(candidate).startsWith(state + '/'))
+      appendFileSync(candidate, '\nimport { writeFileSync as recordIsolatedLoad } from "node:fs"\nrecordIsolatedLoad(' +
+        JSON.stringify(marker) + ', JSON.stringify(process.pid))\n')
+      const expected = createHash('sha256').update(readFileSync(candidate)).digest('hex')
+      const change = (action, args, options) => run(mainId, 'jingshen_change', { action, id: begin.id, ...args }, options)
+      const verification = await change('verify', { checks: [{ target: 'spirit', command: shellQuote(process.execPath) + ' --check lib/index.js' }] })
+      assert.equal(verification.result.state, 'verified')
+      assert.equal((await change('apply')).result.state, 'applied')
+      assert.equal(read(addressFile).pid, original.pid)
+      assert(!existsSync(marker))
+      await change('activate', { reason: '仅加载独立测试安装的受检变更' }, { wait: false })
+      const folder = join(state, 'activation/receipts')
+      const receipt = await poll(() => {
+        const file = readdirSync(folder).find(file => file.endsWith('.json'))
+        if (!file) return
+        const r = read(join(folder, file))
+        assert(!['failed','cancelled','restart-required'].includes(r.status), r.status)
+        return r.status === 'runtime-loaded' && r
+      }, 'new plugin and main session confirm runtime-loaded', 90000)
+      const current = read(addressFile)
+      assert.notEqual(current.pid, original.pid)
+      assert.equal(receipt.runtime.runtimeHash, expected)
+      assert.equal(receipt.runtime.pid, current.pid)
+      assert.equal(read(marker), current.pid)
+      origin = current.origin
+      cookie = await testLogin(await poll(() => browserUrl && new URL(browserUrl).origin === origin && browserUrl, 'new supervisor Web login'), origin)
+      assert.equal((await request('/state', undefined, false)).mainId, mainId)
+      const rollback = await change('rollback', {})
+      assert.equal(rollback.result.state, 'rolled-back')
+      assert.equal(createHash('sha256').update(readFileSync(join(snapshot,entry))).digest('hex'), build.indexSha256)
+      await stop()
+      assert.equal((await boot()).mainId, mainId)
+      assert.notEqual(read(addressFile).pid, current.pid)
+      assert.equal(read(marker), current.pid, 'the reverted plugin no longer runs the new startup callback')
+      evidence('supervised real rc.5 restart, receipt runtime hash and executed startup marker agree, rollback and subsequent boot restore the original implementation',
+        { originalHash: build.indexSha256, runningHash: expected, status: receipt.status, sameMain: true })
+      await complete(mainId)
+      return
+    }
+    if (suite === 'presentation') {
+      if (archive) evidence('official CLI installed the packaged server, client and manifest with matching hashes')
+      const { chromium } = createRequire(import.meta.url)('playwright')
+      const browser = await chromium.launch({ executablePath: process.env.SPIRIT_CHROMIUM_PATH ?? '/usr/bin/chromium', headless: true })
+      try {
+        const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' })
+        const errors = [], responses = []
+        page.on('pageerror', error => errors.push(String(error)))
+        page.on('response', response => {
+          const path = new URL(response.url()).pathname
+          if (/expressions|fish\//.test(path)) responses.push([path, response.request().method(), response.status()])
+        })
+        await page.goto(browserUrl)
+        const fish = page.locator('.jingshen-launcher .spirit-fish')
+        await fish.waitFor({ timeout: 40_000 })
+        await fish.evaluate(element => {
+          window.actions = []
+          new MutationObserver(() => {
+            if (element.dataset.actionId) window.actions.push([element.dataset.actionId, element.dataset.social])
+          }).observe(element, { attributeFilter: ['data-action-id'] })
+        })
+        const notice = page.getByRole('dialog').filter({ hasText: /Preview Notice|预览版/ })
+        await notice.waitFor({ timeout: 4000 }).catch(() => {})
+        const submitted = []
+        for (const kind of ['wave','wave','heart']) {
+          const { result } = await run(mainId, 'jingshen_expression', { kind })
+          assert.equal(result.kind, kind)
+          submitted.push([result.id, kind])
+        }
+        const diagnose = async () => {
+          const metrics = await fish.evaluate(element => {
+            const rect = element.getBoundingClientRect(), hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+            return { actions: window.actions, hidden: document.hidden, data: { ...element.dataset }, visible: element.checkVisibility(),
+              animations: element.getAnimations({ subtree: true }).map(track => [track.animationName, track.currentTime]), hit: hit?.className?.toString() }
+          })
+          writeFileSync(join(scratch, 'expression-client.json'), JSON.stringify({ responses, errors, metrics }))
+          await page.screenshot({ path: join(scratch, 'expression-real-web.png') })
+        }
+        if (await notice.isVisible()) {
+          const feed = (await request('/chat', undefined, false)).presence.expressions
+          assert.equal(feed.events.length, 3)
+          assert(!feed.events.some(e => e.playback))
+          await page.screenshot({ path: join(scratch, 'expression-covered.png') })
+          await notice.getByRole('button', { name: /Continue|继续/ }).click()
+          evidence('rc.5 preview dialog leaves the covered launcher pending without a false playback report')
+        }
+        await diagnose()
+        await poll(async () => {
+          const state = await request('/chat', undefined, false)
+          return state.presence.expressions.events.filter(e => e.playback?.visibleMs > 0).length === submitted.length
+        }, 'the visible Chromium launcher acknowledges every action').catch(async error => { await diagnose(); throw error })
+        const played = (await run(mainId, 'jingshen_read', { action: 'expressions' })).result.items
+        assert.deepEqual(played.map(e => [e.id, e.kind]), submitted)
+        assert(played.every(e => e.playback?.surface === 'launcher' && e.playback.mode === 'motion'))
+        assert.deepEqual(await page.evaluate(() => window.actions), submitted)
+        assert.deepEqual(errors, [])
+        evidence('native tool to rc.5 Chromium launcher, distinct consecutive waves and heart, then native session reads the visible playback reports',
+          { reports: played.map(e => ({ kind: e.kind, surface: e.playback.surface, visibleMs: e.playback.visibleMs })) })
+        await complete(mainId)
+      } finally { await browser.close() }
+      return
+    }
+    if (suite === 'memory') {
+      await (await import('./recollection-runtime.mjs')).verifyRecollection({ mainId, request, run, inspect, stop, boot, evidence,
+        poll, scratch, complete, web: () => browserUrl })
+      return
+    }
+    if (suite === 'world') {
+      await (await import('./world-runtime.mjs')).verifyWorld({ mainId, request, run, inspect, stop, boot, evidence, poll, scratch, complete, turn, logs })
+      return
+    }
     if (suite === 'approval-ui') {
       await poll(() => browserUrl, 'official Web entry URL')
       await verifyNativeInteractionsRuntime({ browserUrl, mainId, state, scratch, request, inspect, scriptText, evidence, complete, poll })
       return
     }
     if (suite === 'voice') {
-      await verifyVoiceRuntime({ origin, mainId, request, inspect, turn, scriptText, evidence, complete, poll })
+      await verifyVoiceRuntime({ cookie, origin, mainId, request, inspect, turn, scriptText, evidence, complete, poll })
       return
     }
     if (suite === 'chat') {
@@ -1013,10 +1175,26 @@ async function main() {
     assert([...flatten(verified.result)].some(value => value.state === 'verified'))
     await run(mainId, 'jingshen_change', { action: 'apply', id: changeRecord.id })
     assert.equal(readFileSync(join(snapshot, probe), 'utf8'), readFileSync(candidateProbe, 'utf8'))
+    const guard = (await run(mainId, 'jingshen_practice', { action: 'form', object: '后续改动需要语法检验',
+      limitation: '第一次试写产生无效语法', preserve: '保留原生检查权限', reason: '实际失败后通过同一检查',
+      limits: '只适用于被检文件', operation: { kind: 'verification', changeId: changeRecord.id, path: probe, attempt: 1, check: 0 } })).result
     const rolledBack = await run(mainId, 'jingshen_change', { action: 'rollback', id: changeRecord.id })
     assert([...flatten(rolledBack.result)].some(value => value.state === 'rolled-back'))
     assert(!existsSync(join(snapshot, probe)))
     evidence('self-change verifies through native shell, refuses failed checks, applies and rolls back a local candidate', { changeId: changeRecord.id })
+
+    const nextChange = (await run(mainId, 'jingshen_change', { action: 'begin', targets: ['spirit'], parentId: changeRecord.id,
+      reason: '复核已形成的验证条件', priorLimitations: '通用命令可能通过而实际没有检查文件', criteria: ['再次覆盖相同路径'] })).result
+    writeFileSync(join(nextChange.targets[0].candidateDirectory, probe), 'module.exports = 7;\n')
+    const changed = (await run(mainId, 'jingshen_change', { action: 'compare', id: nextChange.id })).result
+    assert(changed.requirements.some(item => item.memoryId === guard.memoryId))
+    const skipped = await run(mainId, 'jingshen_change', { action: 'verify', id: nextChange.id,
+      checks: [{ target: 'spirit', command: 'node --version' }] }, { allowError: true })
+    assert.match(skipped.result.error, /尚缺现行做法/)
+    const rechecked = (await run(mainId, 'jingshen_change', { action: 'verify', id: nextChange.id, checks: verificationChecks })).result
+    assert.equal(rechecked.state, 'verified')
+    assert.equal(rechecked.verifications.length, 1)
+    evidence('a prior failed then successful verification changes admission of the next self-modification without running old commands automatically')
 
     await request('/behavior', { autonomy: 'silent' })
     const silentIntent = await run(mainId, 'jingshen_intent', { statement: '接收不等于判断的测试意向', reason: '验证接收过的机会在恢复后不会被伪报完成或重复派发',

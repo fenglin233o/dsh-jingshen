@@ -1,6 +1,6 @@
 # 精神：持续行动与可改变实现的区分
 
-本页说明运行结构中必须分清的对象。哲学依据见 [PHENOMENOLOGY.md](PHENOMENOLOGY.md)，安装、配置和验证结果见 [README](../README.md) 与 [IMPLEMENTATION.md](IMPLEMENTATION.md)。工具的具体参数以当前 Harness 注册的定义为准。
+本页说明运行结构中必须分清的对象。0.5 的跨会话执行和信息选择见[经验转化](FORMATION.md)，升级时实例状态和代码变更的处理见[双层迁移](EVOLUTION.md)。哲学依据见 [PHENOMENOLOGY.md](PHENOMENOLOGY.md)，安装、配置和验证结果见 [README](../README.md) 与 [IMPLEMENTATION.md](IMPLEMENTATION.md)。工具的具体参数以当前 Harness 注册的定义为准。
 
 ## 模型输出如何抵达本人
 
@@ -41,13 +41,15 @@
 
 开放回合可以没有回复。模型未登记判断且原生回合正常结束时，插件记录回合和结束序号，释放这次机会，下次仍可活动。显式拒绝、正常静默、回合中断在记录中可以区分。
 
-团队模式属于宿主的根会话与子代理树。开启时共享任务板，关闭后任务和子代理仍然存在。任务完成、收到队友陈述、精神采纳其判断是三个可以分别观察的事实。工作树内的文件也是共享的，任务板的修订检查仅保护板上任务。宿主按创建关系和实际发送者提供消息与结果，暂停或撤回精神的活动须处理所属委派并保留无关团队的运行。[团队](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/team/agent-team/README.zh.md) · [子代理](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/subagent/subagent/README.zh.md)
+团队模式属于宿主的根会话与子代理树。开启时共享任务板，关闭后任务和子代理仍然存在。任务完成、收到队友陈述、精神采纳其判断是三个可以分别观察的事实。工作树内的文件也是共享的，任务板的修订检查仅保护板上任务。宿主按创建关系和实际发送者提供消息与结果，暂停或撤回精神的活动须处理所属委派并保留无关团队的运行。[团队](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.5/packages/team/agent-team/README.zh.md) · [子代理](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.5/packages/subagent/subagent/README.zh.md)
 
 ## 行动与理解记录
 
 宿主提供实际读写、命令执行及其他已配置工具；注册了一个工具名不保证对应服务、凭据或模型在当前机器上可用。`jingshen_sessions` 提供会话与可用模型配置的相关操作。跨会话内容始终携带来源，其后产生的行动仍须处在有效授权内。
 
 任务交付说明已经做成什么、证据在哪里、还有哪些限度。一个有界成果可以带有明确未解决的问题；这不允许把未兑现的承诺改名为已经完成。已有的 `jingshen_frame`、`jingshen_examine`、`jingshen_revise` 用于需要精确描述理解变化时，不是所有工作的必经状态机。`jingshen_evidence` 与 `jingshen_memory` 分别保留重要材料和跨会话可用的经验。
+
+[记忆的形成与再生](MEMORY.md)跨越任务和会话。`spirit_memory` 保存判断的来历与本人处理记录，`spirit_meaning` 保存名称、必要前提和材料引用，`spirit_encounter` 把具体检验系于实际调用。`Recollection` 每次重读时计算还可沿用的内容和从哪一项起发生了变化。会话、面板和做法共用这些判断。短索引的顺序只影响提示容量内的选择。
 
 记忆应区分本人表述、观察和推断，保留来源及可修订状态。日常工作记忆可以由智能体自行形成；模型认为某事成立，不等于本人曾确认它。新的判断影响以后的工作，旧记录仍用于说明过去为何如此行动。
 

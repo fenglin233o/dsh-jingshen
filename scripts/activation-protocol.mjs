@@ -4,6 +4,9 @@ import { constants, closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstat
   readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
+// The offline verifier, live plugin and independent supervisor must accept the same complete tree.
+// Only Spirit includes the bundled speech assets. Preserve the general host budget and check every file.
+export const sourceBudget = Object.freeze({ maxFiles: 20_000, maxBytes: 128 * 1024 * 1024, spiritBytes: 256 * 1024 * 1024 })
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const SHA256 = /^[0-9a-f]{64}$/
 export const stamp = () => new Date().toISOString()
@@ -111,7 +114,7 @@ export function validateDetails(input) {
   })
   return { changeId: input.changeId, targets }
 }
-function treeDigest(root, exclude) {
+function treeDigest(root, exclude, maxBytes) {
   checkedDirectory(root)
   const files = [], digest = value => createHash('sha256').update(value).digest('hex')
   let bytes = 0
@@ -124,7 +127,7 @@ function treeDigest(root, exclude) {
       const absolute = join(directory, name), info = lstatSync(absolute)
       if (info.isSymbolicLink()) throw new Error('Symlinks cannot be activated as verified source')
       if (info.isDirectory()) { scan(absolute, path); continue }
-      if (!info.isFile() || files.length >= 20_000 || (bytes += info.size) > 128 * 1024 * 1024) throw new Error('Activation source exceeds file or size limits')
+      if (!info.isFile() || files.length >= sourceBudget.maxFiles || (bytes += info.size) > maxBytes) throw new Error('Activation source exceeds file or size limits')
       const fd = openSync(absolute, constants.O_RDONLY | constants.O_NOFOLLOW)
       try {
         const before = fstatSync(fd), content = readFileSync(fd), after = fstatSync(fd)
@@ -152,7 +155,8 @@ export function assertAppliedChange(paths, input) {
     if (!saved || saved.root !== target.root || saved.activation !== target.required || record.verified.digests[target.id] !== target.digest
       || !Array.isArray(saved.exclude)) throw new Error('Activation details do not match the applied change')
     const exclude = saved.exclude.map(relativePath)
-    if (treeDigest(target.root, exclude) !== target.digest) throw new Error(`Applied source changed before activation: ${target.id}`)
+    const maxBytes = target.id === 'spirit' && target.required === 'plugin-reload' ? sourceBudget.spiritBytes : sourceBudget.maxBytes
+    if (treeDigest(target.root, exclude, maxBytes) !== target.digest) throw new Error(`Applied source changed before activation: ${target.id}`)
   }
   return details
 }

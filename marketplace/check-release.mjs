@@ -13,8 +13,8 @@ try {
   const manifest = await jsonFile(packageFile('package.json'));
   check(manifest.private !== true, 'personal/package.json must not be private.');
   check(manifest.name !== 'dsh-spirit', 'The public npm name dsh-spirit belongs to another project. Choose the actual publishing name first.');
-  check(manifest.engines?.dsh === '0.2.2-rc.5', 'Keep engines.dsh at the tested 0.2.2-rc.5 until other versions are verified.');
-  check(manifest.engines?.node === '>=24.9.0', 'Expected the tested Node.js >=24.9.0 requirement.');
+  check(manifest.engines?.dsh === '0.3.0-rc.5', 'Keep engines.dsh at the tested 0.3.0-rc.5 until other versions are verified.');
+  check(manifest.engines?.node === '^24.22.3 || >=26.13.1', 'Expected the tested Node.js ^24.22.3 || >=26.13.1 requirement.');
   check(Array.isArray(manifest.keywords) && manifest.keywords.includes('dsh-plugin'), 'Add search keywords, including dsh-plugin.');
   check(!!manifest.repository, 'A real public source repository is required for the planned community submissions.');
   if (!manifest.author) warnings.push('No public author name is set; omit the field until the owner chooses it.');
@@ -27,7 +27,7 @@ try {
   const quotedName = manifest.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   check(new RegExp(`name:\\s*["']?${quotedName}["']?\\s*(?:$|#)`, 'm').test(patchText), 'Bundle host plugin name must resolve the final package name. Preserve logical preset IDs separately.');
   const client = await readFile(packageFile('lib/client.js'), 'utf8');
-  const moduleId = /__ModuleLoader__\.load\(\{\s*id:\s*(["'])([^"']+)\1/.exec(client)?.[2];
+  const moduleId = /__ModuleLoader__\.load\(\{\s*id:\s*(["'`])([^"'`]+)\1/.exec(client)?.[2];
   check(moduleId === manifest.name, 'Built client ModuleLoader id must match the final package name; update tsdown.config.ts and rebuild.');
   const buildConfig = await readFile(packageFile('tsdown.config.ts'), 'utf8');
   check(manifest.name === 'dsh-spirit' || !buildConfig.includes('id: "dsh-spirit"'), 'tsdown.config.ts still hardcodes the previous client package identity.');
@@ -49,23 +49,21 @@ try {
     const packed = JSON.parse(pack.stdout)[0];
     const names = new Set(packed.files.map(file => file.path));
     packSummary = { name: packed.name, version: packed.version, files: names.size, unpackedSize: packed.unpackedSize };
-    const required = ['lib/index.js', 'lib/client.js', 'README.md', 'LICENSE', 'NOTICE', 'scripts/run.mjs', 'scripts/spirit-recover.mjs', 'docs/verification.json', ...patches.filter(path => typeof path === 'string').map(path => path.replace(/^\.\//, ''))];
-    if (manifest.files?.includes('media/voice')) {
-      required.push('scripts/character-voice/prepare.py', 'scripts/character-voice/serve.py',
-        'scripts/character-voice/voice.json', 'scripts/character-voice/xiaoyu.wav',
-        'scripts/character-voice/xiaoyu.txt', 'media/voice/xiaoyu-preview.mp3',
-        'media/voice/local/asr/encoder.int8.onnx', 'media/voice/local/asr/decoder.onnx',
-        'media/voice/local/asr/joiner.int8.onnx', 'media/voice/local/asr/weights-01.data',
-        'media/voice/local/asr/weights-02.data', 'media/voice/local/asr/tokens.txt', 'media/voice/local/asr/NOTICE',
-        'docs/asr-evaluation-0.4.6.json',
-        'media/voice/vad/fvad.js', 'media/voice/vad/fvad.wasm', 'media/voice/vad/LICENSE');
+    const required = ['lib/index.js', 'lib/client.js', 'README.md', 'LICENSE', 'NOTICE', 'scripts/run.mjs', 'scripts/spirit-recover.mjs', 'scripts/evolve.mjs', 'scripts/state-schema.mjs', 'src/vision-model.ts', 'src/recollection.ts', 'src/practice.ts', 'docs/MEMORY.md', 'docs/verification.json', 'docs/EVOLUTION.md', ...patches.filter(path => typeof path === 'string').map(path => path.replace(/^\.\//, ''))];
+    required.push('src/cloud-audio.ts', 'src/media-route.ts', 'src/breeze-voice.ts',
+      'media/voice/vad/fvad.js', 'media/voice/vad/fvad.wasm', 'media/voice/vad/LICENSE', 'media/voice/vad/LICENSE-libfvad');
+    for (const name of names) {
+      check(!/(?:^|\/)(?:local-speech|character-voice|voice\/local|node_modules)(?:\/|$)|\.(?:onnx|tflite|gguf|safetensors|data|mp3|wav)$/i.test(name),
+        'Unexpected local model, voice recording or inference dependency: ' + name);
     }
+    check(!Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }).some(name => /onnx|mediapipe/.test(name)), 'Local inference dependency');
     for (const lang of ['en', 'zh']) {
       const path = manifest.exports?.[`./locale/${lang}.json`];
       if (typeof path === 'string') required.push(path.replace(/^\.\//, ''));
     }
     for (const path of required) check(names.has(path), `Missing from npm package: ${path}`);
     for (const name of names) {
+      check(!/(^|\/)(?:AGENTS\.md|vision-worker\.ts|vision-assets|.*\.tflite|.*session.*\.jsonl(?:\.zstd)?)$/.test(name), 'Unexpected source or private file: ' + name);
       check(!/(^|\/)(\.env(?:\..*)?|\.npmrc|id_rsa|id_ed25519|personal\.sqlite(?:-.*)?|credentials?\.json)$/.test(name), `Unexpected local state or credential file in package: ${name}`);
     }
   }

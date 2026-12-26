@@ -1,6 +1,6 @@
 # 实现与验证记录
 
-本包为 `dsh-jingshen` 0.4.6，唯一目标宿主为 DeepSeek Harness **0.2.2-rc.5**。当前验证范围为 Linux 本地 Web。0.2.0 在 rc.3 上的记录作为升级基线保留在 [0.2.0 验证档案](https://github.com/fenglin233o/dsh-jingshen/blob/v0.2.0/docs/verification.json)。
+本包为 `dsh-jingshen` 0.5.0，唯一目标宿主为 DeepSeek Harness **0.3.0-rc.5**。当前验证范围为 Linux 本地 Web。0.2.0 在 rc.3 上的记录作为升级基线保留在 [0.2.0 验证档案](https://github.com/fenglin233o/dsh-jingshen/blob/v0.2.0/docs/verification.json)。
 
 ## SuperAgent 基底与改造范围
 
@@ -9,7 +9,11 @@
 | 部件 | 在本包中的作用 |
 | --- | --- |
 | 上游 Engine、Ticket、Mandate、Assignment | 持续事项、范围、授权和执行生命周期 |
+| `practice.ts`、`world.ts` | 由实际来源约束的编排、回忆选择、自改验证条件和宿主当前可用中介，详见[做法](FORMATION.md) |
+| `scripts/evolve.mjs`、`scripts/state-schema.mjs` | [双层迁移](EVOLUTION.md)、状态版本、脱离插件的恢复 |
+| `expression-*.ts`、`fish-social.tsx` | 社交动作传送、可见播放与[回执](EXPRESSIONS.md) |
 | 上游 Store、Effects | SQLite 事务、提交后投递、可恢复执行队列 |
+| `recollection.ts`、`practice.ts` | 按根据再生记忆，识别条件与反例，反查受影响的判断，检验实际调用 |
 | `service.ts`、`experience.ts` | 本人请求与自主发起的区别、经历、记忆、反思、具体事项的继续与结果 |
 | `harness-bridge.ts` | rc.5 原生会话分页、带来源的消息投递、去重、模型与思考强度选择 |
 | `autonomy.ts`、`opportunity-turn.ts` | 持续意向、有来源的观察和再访、无指定问题的开放机会、过期投递与实际回合核对 |
@@ -21,9 +25,9 @@
 | `mediation.ts` | 在原生流发布前作出表达决定，把已交付内容与原生消息编号关联 |
 | `conversation.ts` | 主通讯记录、本人输入去重、跨会话发言、工作状态与社交表情 |
 | `client.tsx`、`spirit-ui.tsx`、`fish.tsx` | 工作画幅入口、通讯窗、通话中的小肥鱼和原生聊天来源提示 |
-| `voice-*.ts(x)`、`vision*.ts(x)` | 同一主会话中的可打断语音、连续本机视觉和本人明确授权的播放控制 |
-| `breeze-voice.ts`、`voice-providers.ts` | 宿主解析专用 Breeze 凭据，向官方流式接口请求默认声线，保留显式选择的其他提供方 |
-| `local-speech.ts`、`scripts/local-speech/` | 在宿主 CPU 上按需加载标准包的中英文混合识别模型和可选资产包的 PrimeTTS 模型，分别调度、取消和回收语音进程 |
+| `voice-*.ts(x)`、`vision*.ts(x)` | 同一主会话中的可打断语音、所选模型的原生图像调用和本人明确授权的播放控制 |
+| `breeze-voice.ts`、`voice-providers.ts` | 由宿主解析 Breeze 凭据，仅向 Breeze 请求朗读已交付的回复，并支持仅字幕 |
+| `media-route.ts`、`cloud-audio.ts` | 核实主会话路由、官方转写注册及凭据。分开处理所选 Astra 的 PCM 音频和独立转写 |
 
 保留上游任务引擎的机械可靠性，不把其状态机解释成精神发展的阶段。模型可直接工作、交谈、记忆和反思；结构化形态、检验与修订是可选的表达工具，不是每次完成工作必须通过的仪式。
 
@@ -39,7 +43,7 @@
 
 **自身改造。** 验证通过不等于文件已应用，文件已应用不等于运行版本已加载，版本已加载也不等于行为改善。候选和源目录摘要、检查点、检查命令实际退出结果、应用日志与激活回执分别保存。独立启动器只响应明确请求，并在关闭旧进程前、关闭后及新插件就绪时核对来源。源码操作与激活共用锁；启动失败不无限重启。每次候选保存独立恢复脚本，可在插件无法加载时使用。
 
-**通话数据。** 浏览器通过同源宿主接口接入当前通话。只有该通话接收到的已交付正文可以触发朗读。默认合成请求向固定的 Breeze HTTPS 地址发送正文、模型、语言和可选的演绎提示，接收单声道 24 kHz、16 位 PCM。同一次通话中的同一条消息只会发起一次朗读，1,000 个 Unicode 码点以内的正文整体提交，更长的回复依次请求各段。专用凭据输入框通过 Harness 原生凭据服务保存 `BREEZE_API_KEY`。合成时由宿主解析该凭据，也支持同名启动环境变量。通话接口向浏览器返回配置状态、通话事件和音频，密钥不经通话接口返回。打断或挂断会取消播放和读取。Breeze 的生成历史与账户结算按其服务规则处理。标准包提供本机普通话和英语识别，PrimeTTS 权重及其 WASM 运行时随可选资产包发布。[Breeze 流式合成接口](https://docs.breezeblue.ai/api-reference/text-to-speech/stream-text-to-speech)
+**通话数据。** 每个通话经同源检查，使用和当前模型、服务及用户选择绑定的授权。开麦还要获得单次授权标识。录音送到界面上明确标注的云端接收方。原话交给主会话，声音观察单列。关麦或换模型会撤销在途输入。已交付回复按输出授权选择 Breeze 或字幕。[接收方与留存](MEDIA.md)
 
 **运行边界。** 原生文件、命令、网络工具继续执行宿主自己的检查；完全访问不会创造系统管理员或其他账户权限。应用层状态与记录也不能防范拥有同一文件写权限的主体恶意篡改。源码检查点只支持普通文件，不包含依赖目录和 Git 数据，应用是逐文件原子写入，不能当作整个目录的原子事务。恢复时不会自动覆盖后来出现的冲突改动，也不会按一个可能复用的 PID 擅自接管遗留锁。
 
@@ -47,40 +51,29 @@
 
 `npm run check` 运行严格 TypeScript 检查、Vitest 测试以及宿主 ESM / 浏览器 CJS 构建。测试使用实际 SQLite、上游 Engine/Store/Effects、本机 HTTP 服务、临时文件系统与实际子进程，覆盖持久化、请求来源、授权撤回、事务回滚、自身改造、激活及面板行为。
 
-另有 `tests/runtime-smoke.mjs`，在隔离的 `DSH_HOME`、状态目录和安装副本里启动**官方 Harness 0.2.2-rc.5**，注册只用于测试的确定性本地模型适配器。它通过实际 agent 循环、原生工具执行器、确认机制和 shell 工具执行检查，不以直接调用插件函数代替宿主集成。可重现命令：
+另有 `tests/runtime-smoke.mjs`，在隔离的 `DSH_HOME`、状态目录和安装副本里启动**官方 Harness 0.3.0-rc.5**，注册只用于测试的确定性本地模型适配器。它通过实际 agent 循环、原生工具执行器、确认机制和 shell 工具执行检查，不以直接调用插件函数代替宿主集成。可重现命令：
 
 ```sh
 npm run build
-npm install --prefix /绝对路径/临时运行环境 @deepseek-ai/dsh@0.2.2-rc.5
+npm install --prefix /绝对路径/临时运行环境 --save-exact @deepseek-ai/dsh@0.3.0-rc.5 @deepseek-ai/dsh-im@0.3.0-rc.5 @deepseek-ai/dsh-im-connector@0.3.0-rc.5
 node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --scratch /绝对路径/空测试目录
 node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite open-activity --scratch /绝对路径/开放机会测试目录
 node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite chat --scratch /绝对路径/通讯测试目录
 node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite mediation --scratch /绝对路径/中介测试目录
 node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite voice --scratch /绝对路径/语音打断测试目录
+node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite activation --scratch /绝对路径/监督激活测试目录
+node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite memory --scratch /绝对路径/通讯窗记忆测试目录
+node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite world --scratch /绝对路径/连接器测试目录
+node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite presentation --scratch /绝对路径/表情测试目录
+node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite presentation --archive /绝对路径/dsh-jingshen-0.5.0.tgz --scratch /绝对路径/安装测试目录
 ```
 
-浏览器审批验收在安装了 Playwright 与 Chromium 的测试环境中运行 `--suite approval-ui`，使用 rc.5 自己的审批请求和实际按钮。连续视频验收通过单独的 [视觉脚本](../tests/vision-browser-smoke.mjs) 指定视频输入文件及浏览器测试环境。
+`memory`、`world` 和 `presentation` 可加同样的 `--archive` 参数，使用官方 CLI 实装归档。通讯窗和表情测试使用 Playwright 及 Chromium。记忆对照与局限见[判断如何变化](MEMORY.md)。
+
+审批测试需在可加载 Playwright 与 Chromium 的环境设置 `SPIRIT_APPROVAL_UI_PHONE=1` 后运行 `--suite approval-ui`，在通话界面操作 rc.5 真实审批。打包安装、受控云端协议及连续视频的复测命令见[通话与视觉](MEDIA.md)。
 
 其中对延迟持久化的竞争条件检查明确使用时间故障注入：先完成原生真实写入，再延迟一次完成通知，以验证随后到来的本人控制不会被旧回调覆盖。测试适配器只产生预设的协议消息，不访问模型服务、不消耗模型账号额度，也不代表真实模型的理解或判断。
 
 ## 验证结果
 
-0.4.6 的语音、视觉和升级覆盖见[本版验收记录](verification.json)。0.4.5 的自主表达和跨会话交付见[上版验收记录](verification-0.4.5.json)。
-
-0.4.3 的 Breeze 接线使用受控的请求与音频流测试。测试范围包括凭据、发言投递、HTTP 错误和打断。另用发行版合成适配器和真实 Breeze API 完成 7 次中文合成，收到首个音频块耗时 0.354 至 0.921 秒。浏览器播放和打断在真实 rc.5 中用受控音频流验证。各版本的归档以记录内的版本标识为准。[当前验证记录](verification.json) · [发行包复核](../marketplace/RELEASE-VALIDATION.md) · [0.4.2 本机语音验证记录](verification-0.4.2.json)
-
-0.4.1 的角色声线与通话档案见 [0.4.1 验证记录](verification-0.4.1.json)。下文所述的 0.4.0 行为基线，包括自动化测试、rc.5 宿主、真实旧状态升级和 Linux 本地 Web，见 [0.4.0 验证档案](verification-0.4.0.json)。基线的本机模型适配器产生确定的协议事件，并经过宿主组装请求、调用工具、处理授权、投递与压缩等实际路径。真实模型的长期自主学习、行为改善、Electron、Windows 和 macOS 需要各自的运行证据。
-
-另一次短对话在本机以 llama.cpp 运行 Qwen2.5-1.5B-Instruct。模型用中文作答，再独立决定原样交付。测试适配器将四种表达决定的格式交给模型，本人发言、最终答复和主会话的原生消息编号可以相互核对。放宽格式的两次尝试分别返回了普通文本和多余字段，两份草稿都没有发出。这项实测说明具体小模型对复核格式的支持会影响消息能否送达。[模型版本](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/tree/91cad51170dc346986eccefdc2dd33a9da36ead9)
-
-受控测试用模型返回上下文过长的协议错误触发原生压缩，随后从宿主日志断言确实生成了摘要，下一次请求采用其他会话更新过的状态。该检查验证压缩后的接续，窗口的实际大小取决于模型与配置。
-
-升级测试先用已发行的 0.2.0 与 rc.3 写下真实旧会话、权限和意向，再在同一个 profile 和状态目录运行待验证的包与 rc.5。另一条用例从 0.3.0 与 rc.5 的真实状态升级，并校验旧聊天、消息游标和重启后的接续。目标版本从待验证包的清单读取。Linux Web 验证使用 Chromium 打开原生入口，检查预设列表、主会话、权限、暂停和恢复，再以同一原生日志和 SQLite 状态核对。
-
-```sh
-node tests/upgrade-smoke.mjs --old-package /绝对路径/0.2.0源码 --old-runtime /绝对路径/rc3测试宿主 --new-runtime /绝对路径/rc5测试宿主 --scratch /绝对路径/升级测试目录
-```
-
-0.4 的表达与通讯验收还监听原生 `agent/assistant-stream`。在生成草稿、复核改写、明确选择沉默、继续下一次表达和中途撤权各阶段，将流中实际出现的文本与最终 `assistant/message`、SQLite 交付记录和浏览器渲染作对照。浏览器语音与视觉的测试条件和生成样音来源见 [通话与视觉](MEDIA.md)。
-
-普通正文复核使用本会话的供应商、模型与思考强度。直接采纳、修订或未能完成都有记录。复核的草稿上限为 32,000 字符，请求超时为 90 秒；主动暂停可立即撤回本轮。在通讯窗能看到的内容以持久交付记录为准。
+本次见 [0.5.0 实际验收](ACCEPTANCE.md)。0.4.6 的历史结果见[旧版记录](verification-0.4.6.json)。0.4.5 的自主表达和跨会话交付见[上版验收记录](verification-0.4.5.json)。

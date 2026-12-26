@@ -400,6 +400,7 @@
   background: #f5f7fdd9;
   font-size: 12px;
 }
+.spirit-voice-consent { display: block; line-height: 1.45; overflow-wrap: anywhere; margin-top: 4px; }
 .spirit-voice-status[data-error] { color: #934929; }
 .spirit-voice-heard, .spirit-voice-caption {
   margin: 0;
@@ -597,3 +598,22 @@
   white-space: nowrap;
 }
 .jingshen-pending-link:hover { background: #fce8dc; }
+.jingshen-gesture-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.jingshen-action-state {
+  position: absolute;
+  bottom: 0;
+  background: #f9faff;
+  color: #394379;
+  border-radius: 10px;
+  padding: 1px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+  box-shadow: 0 1px 6px #343e9128;
+}

@@ -17,6 +17,7 @@ export interface SpiritHttpRuntime {
   currentModel(): Promise<unknown> | unknown
   selectModel(input: z.infer<typeof modelSelectionInput>): Promise<unknown>
   mediation(sessionId: string, messageId: string): unknown
+  expressionHttp?(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean>
   voice?: VoiceService
 }
 
@@ -49,6 +50,7 @@ export function registerHttp(ctx: Context, service: PersonalService, mainId: str
     if (!sameOrigin(req, ctx.webServer.port, ctx.webServer.protocol)) { json(res, 403, { error: '需要本机同源请求' }); return }
     const url = new URL(req.url ?? '/', 'http://localhost'), path = url.pathname
     try {
+      if (runtime.expressionHttp && await runtime.expressionHttp(req, res, path)) return
       if (runtime.voice && await handleVoiceHttp(runtime.voice, req, res, path)) return
       if (path === '/personal-spirit/api/chat' && req.method === 'GET') {
         const after = url.searchParams.get('after'), before = url.searchParams.get('before')

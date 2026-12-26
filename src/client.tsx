@@ -5,7 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { ModelCatalog, ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import type { ModelSelection } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { PropsRuntime, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { NativeInteractions } from './native-interactions.tsx'
@@ -59,10 +60,21 @@ const activationStates: Record<ActivationStatus, string> = {
   'runtime-loaded': '运行版本已加载', failed: '加载失败', cancelled: '已取消加载',
 }
 const memoryStates: Record<string, string> = { proposed: '待接纳', active: '自主保留', accepted: '本人已确认', rejected: '未接纳', superseded: '已修订', forgotten: '已遗忘' }
-const memoryKinds: Record<string, string> = { preference: '偏好', fact: '事实', practice: '方法' }
+const memoryKinds: Record<string, string> = { preference: '偏好', fact: '事实记录', practice: '方法', judgment: '判断' }
+const memoryActions: Record<string, string> = { record: '记录', accept: '本人接纳', reject: '本人撤回或不接纳', correct: '本人纠正', supersede: '由新记录修订' }
+const outcomes = { met: '符合判据', counter: '出现反例', conflict: '结果相抵' }
 const permissionLabels: Record<PermissionMode, string> = { full: '完全访问', ask: '敏感操作询问' }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+const ids = (value: unknown) => Array.isArray(value) && value.every(id => typeof id === 'string')
+const hasMeaning = (value: unknown) => isRecord(value) && typeof value.name === 'string' && typeof value.usable === 'boolean'
+  && ids(value.basis) && ids(value.materials) && ids(value.blockedBy) && Array.isArray(value.cases)
+  && (value.findings === undefined || ids(value.findings)) && (value.restrictedBy === undefined || typeof value.restrictedBy === 'string')
+  && (value.external === undefined || typeof value.external === 'boolean')
+  && value.cases.every(item => isRecord(item) && typeof item.condition === 'string'
+    && typeof item.outcome === 'string' && Object.hasOwn(outcomes, item.outcome) && ids(item.materialIds))
+const currentMemory = (memory: Memory) => memory.state === 'active' || memory.state === 'accepted'
+const usableMemory = (memory: Memory) => currentMemory(memory) && memory.meaning?.usable !== false
 function dateLabel(value: string): string {
   const date = new Date(value)
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : value || '时间未记录'
@@ -103,7 +115,10 @@ function readState(value: unknown): State {
   }
   if (value.tasks.some(item => !isRecord(item) || typeof item.id !== 'string' || typeof item.title !== 'string'
     || typeof item.sessionId !== 'string' || !Array.isArray(item.assignments))
-    || value.memories.some(item => !isRecord(item) || typeof item.id !== 'string' || typeof item.statement !== 'string' || typeof item.state !== 'string')) {
+    || value.memories.some(item => !isRecord(item) || typeof item.id !== 'string' || typeof item.statement !== 'string' || typeof item.state !== 'string'
+      || item.meaning !== undefined && !hasMeaning(item.meaning)
+      || item.history !== undefined && (!Array.isArray(item.history) || item.history.some(event => !isRecord(event) || typeof event.action !== 'string'
+        || typeof event.at !== 'string' || event.reason !== undefined && typeof event.reason !== 'string')))) {
     throw new Error('记录格式无法读取，请检查精神服务。')
   }
   if (value.permissions !== undefined && (!isRecord(value.permissions) || !['full', 'ask'].includes(String(value.permissions.mode))
@@ -170,6 +185,147 @@ function History({ experience }: { experience?: Experience }) {
   </details>
 }
 
+type MemoryDecision = (memory: Memory, action: 'accept' | 'reject' | 'correct' | 'forget',
+  correction?: { statement: string; reason?: string }) => Promise<boolean>
+type MemoryControls = { busy: boolean; decide: MemoryDecision; open: (id: string) => void; showTask: (id: string) => void }
+
+function MemoryRecord({ memory, related, byId, follow, busy, decide, open, showTask, hasTask }: MemoryControls & {
+  memory: Memory; related: string[]; byId: Map<string, Memory>; follow: (id: string) => void; hasTask: boolean
+}) {
+  const [review, setReview] = useState<{ action: 'correct' | 'forget'; version: string }>()
+  const [statement, setStatement] = useState(''), [reason, setReason] = useState('')
+  const { meaning, provenance } = memory
+  const canReview = currentMemory(memory) || memory.state === 'proposed'
+  const version = JSON.stringify([memory.updatedAt, memory.state, memory.statement, meaning])
+  const changed = review && review.version !== version
+  const restricted = meaning?.restrictedBy
+  const blocked = meaning?.blockedBy.filter(id => id !== memory.id && id !== restricted) ?? []
+  const link = (id: string) => {
+    const target = byId.get(id)
+    return target ? <button className="spirit-link" disabled={busy} onClick={() => follow(id)}>
+      {target.meaning?.name || target.statement} · {memoryStates[target.state] ?? target.state}
+    </button> : <span className="spirit-muted">原记录已不可用</span>
+  }
+  const references = (title: string, values: string[]) => values.length > 0 && <div className="spirit-memory-links">
+    <strong>{title}</strong>{values.map(id => <div key={id}>{link(id)}</div>)}
+  </div>
+  const cancel = () => { setReview(undefined); setStatement(''); setReason('') }
+  return <article className="spirit-record spirit-memory">
+    <div className="spirit-record-heading">
+      {meaning?.name && <h3>{meaning.name}</h3>}
+      <div className="spirit-record-meta">
+        <span>{memoryStates[memory.state] ?? memory.state}</span>
+        <span>{provenance?.kind === 'owner' ? '本人纠正' : '模型记录'}</span>
+        {meaning?.external && <span>含外部材料或观察</span>}
+        {currentMemory(memory) && meaning && <span className={meaning.usable ? 'spirit-tag' : 'spirit-attention-text'}>
+          {meaning.usable ? '可作为依据' : '不能直接沿用'}
+        </span>}
+      </div>
+    </div>
+    <p className="spirit-memory-text spirit-prose">{memory.statement}</p>
+    {memory.limits && <p className="spirit-muted spirit-prose">适用范围 · {memory.limits}</p>}
+    {provenance?.reason && <p className="spirit-muted spirit-prose">形成原因 · {provenance.reason}</p>}
+    {!!meaning?.cases.length && <ul className="spirit-memory-cases" aria-label="在不同条件下的实际结果">
+      {meaning.cases.map((item, index) => <li key={index} data-outcome={item.outcome}>
+        <strong>{outcomes[item.outcome]}</strong><span className="spirit-prose">{item.condition}</span>
+        {!!item.materialIds.length && <details><summary>查看材料编号（{item.materialIds.length}）</summary>
+          <code>{item.materialIds.join(' · ')}</code></details>}
+      </li>)}
+    </ul>}
+    {currentMemory(memory) && meaning && !meaning.usable && <div className="spirit-attention">
+      {restricted ? <>
+        <p>{meaning.cases.some(c => c.outcome === 'met') ? '只有符合判据的已测条件仍可沿用。' : '目前没有可以沿用的已测条件。'}</p>
+        {restricted !== memory.id && references('限制来自', [restricted])}
+      </> : blocked.length ? references('已失效的依据', blocked) : <span>当前依据不足以直接沿用原判断。本人接纳也不会消除反例。</span>}
+    </div>}
+    {references('所依据的记忆', meaning?.basis.filter(id => !blocked.includes(id) && id !== restricted) ?? [])}
+    {references('以此为依据的记忆', related)}
+    {memory.replaces && references(memory.state === 'proposed' ? '拟修订的记录' : '修订前的记录', [memory.replaces])}
+    <details className="spirit-memory-history"><summary>来源与变更记录</summary>
+      <p className="spirit-muted">{memoryKinds[memory.kind] ?? '记录'} · {memory.id}</p>
+      {provenance?.reference && <p className="spirit-muted spirit-prose">来源记录 · {provenance.reference}</p>}
+      {!!memory.evidenceIds?.length && <p className="spirit-muted">事情证据 · {memory.evidenceIds.join(' · ')}</p>}
+      {!!meaning?.materials.length && <p className="spirit-muted">实际材料 · {meaning.materials.join(' · ')}</p>}
+      {!!meaning?.findings?.length && <p className="spirit-muted">所依据的检验结果 · {meaning.findings.join(' · ')}</p>}
+      <ol className="spirit-timeline">{memory.history?.map((event, index) => <li key={index}>
+        <time dateTime={event.at}>{dateLabel(event.at)}</time> · {memoryActions[event.action] ?? event.action}
+        {event.reason && <p className="spirit-prose">{event.reason}</p>}{event.replacementId && <div>{link(event.replacementId)}</div>}
+      </li>)}</ol>
+    </details>
+    <div className="spirit-actions">
+      {hasTask && <button disabled={busy} onClick={() => showTask(memory.ticketId)}>查看来源</button>}
+      {provenance?.sessionId && <button disabled={busy} onClick={() => open(provenance.sessionId!)}>查看来源会话</button>}
+      {!review && <>
+        {canReview && <>
+          <button disabled={busy} onClick={() => { setStatement(memory.statement); setReview({ action: 'correct', version }) }}>纠正</button>
+          <button disabled={busy} onClick={() => void decide(memory, 'reject')}>{memory.state === 'accepted' ? '撤回此条' : '不接纳'}</button>
+          {memory.state !== 'accepted' && <button disabled={busy} onClick={() => void decide(memory, 'accept')}>接纳</button>}
+        </>}
+        <button disabled={busy} className="spirit-danger" onClick={() => setReview({ action: 'forget', version })}>遗忘此条</button>
+      </>}
+    </div>
+    {review && <form className="spirit-memory-review" onSubmit={event => {
+      event.preventDefault()
+      if (busy || changed || review.action === 'correct' && (!statement.trim() || !canReview)) return
+      const correction = review.action === 'correct' ? { statement: statement.trim(), reason: reason.trim() || undefined } : undefined
+      void decide(memory, review.action, correction).then(ok => { if (ok) cancel() })
+    }}>
+      {review.action === 'correct' ? <>
+        <label>纠正后的内容<textarea autoFocus value={statement} required maxLength={8000} rows={3}
+          disabled={busy} onChange={event => setStatement(event.target.value)} /></label>
+        <label>纠正理由（可选）<textarea value={reason} maxLength={8000} rows={2}
+          disabled={busy} onChange={event => setReason(event.target.value)} /></label>
+        <small>请写明适用条件。提交后以本人名义保留新记录，原记录可在历史中查看。</small>
+      </> : <p>遗忘会清空这条记忆的内容和来源引用。原会话、事情记录和独立备份仍会保留。</p>}
+      {changed && <p role="alert">记录或依据已发生变化。请取消本次操作，核对后再决定。</p>}
+      <div className="spirit-actions">
+        <button type="button" disabled={busy} onClick={cancel}>取消</button>
+        <button type="submit" className={review.action === 'correct' ? 'spirit-primary' : 'spirit-danger'}
+          disabled={busy || changed || review.action === 'correct' && !statement.trim()}>
+          {review.action === 'correct' ? '确认纠正' : '确认遗忘'}
+        </button>
+      </div>
+    </form>}
+  </article>
+}
+
+function Memories({ state, ...controls }: MemoryControls & { state: State }) {
+  const [query, setQuery] = useState(''), [selected, setSelected] = useState<string>()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const byId = new Map(state.memories.filter(m => m.state !== 'forgotten').map(m => [m.id, m]))
+  const citedBy = new Map<string, string[]>()
+  for (const memory of byId.values()) for (const id of memory.meaning?.basis ?? []) {
+    const ids = citedBy.get(id) ?? []
+    ids.push(memory.id)
+    citedBy.set(id, ids)
+  }
+  const focus = selected && byId.get(selected)
+  const follow = (id?: string) => { setSelected(id); heading.current?.focus() }
+  const needle = query.trim().toLowerCase()
+  const records = focus ? [focus] : Array.from(byId.values()).filter(memory => !needle ||
+    [memory.meaning?.name, memory.statement, memory.id, memory.limits, memory.provenance?.reason,
+      ...memory.meaning?.cases.map(item => item.condition) ?? []].some(value => value?.toLowerCase().includes(needle)))
+  const card = (memory: Memory) => <MemoryRecord {...controls} key={memory.id} memory={memory} related={citedBy.get(memory.id) ?? []}
+    hasTask={!!memory.ticketId && state.tasks.some(item => item.id === memory.ticketId)} byId={byId} follow={follow} />
+  const current = records.filter(m => currentMemory(m) || m.state === 'proposed')
+  const history = records.filter(m => !currentMemory(m) && m.state !== 'proposed')
+  return <section className="spirit-section">
+    <h2 ref={heading} tabIndex={-1}>留下的记忆</h2>
+    <p className="spirit-muted">接纳只确认这条记录。模型和外部材料都不能授予操作权限。撤回后停止采用，历史仍可查看。</p>
+    {!byId.size ? <div className="spirit-empty-inline">目前没有长期记忆。</div> : focus ? <>
+      <button onClick={() => follow()}>返回记忆列表</button>{card(focus)}
+    </> : <>
+      <input className="spirit-memory-search" type="search" aria-label="搜索记忆" placeholder="按名称、内容、条件或编号查找"
+        value={query} onChange={event => setQuery(event.target.value)} />
+      {!records.length && <p className="spirit-empty-inline">没有匹配的记忆。</p>}
+      {current.map(card)}
+      {!!history.length && <details key={needle ? 'search' : 'all'} open={needle ? true : undefined}>
+        <summary>已修订或撤回的记录（{history.length}）</summary>{history.map(card)}
+      </details>}
+    </>}
+  </section>
+}
+
 export function Panel({ openSession, embedded = false }: { openSession: (id: string) => Promise<unknown>; embedded?: boolean }) {
   const [state, setState] = useState<State>(), [readError, setReadError] = useState(''), [actionError, setActionError] = useState('')
   const [selected, setSelected] = useState<string>(), [tab, setTab] = useState<Tab>('activity')
@@ -221,7 +377,8 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
   }
   const open = (id: string) => act(`session:${id}`, () => openSession(id), '', false)
   const control = (action: ControlAction) => act(`control:${action}`, () => request('control', { action }, life.current?.signal), action === 'recover' ? '已请求重试未决思考。' : '运行状态已同步。')
-  const decide = (memory: Memory, action: 'accept' | 'reject' | 'forget') => act(`memory:${memory.id}`, () => request('memory', { id: memory.id, action }, life.current?.signal), '记忆已更新。')
+  const decide: MemoryDecision = (memory, action, correction) => act(`memory:${memory.id}`,
+    () => request('memory', { id: memory.id, action, correction }, life.current?.signal), '记忆已更新。')
   const exportData = () => act('export', async () => {
     const value = await request<unknown>('export', undefined, life.current?.signal)
     const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
@@ -245,7 +402,7 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
   const decisions = state?.intentions?.filter(item => item.question) ?? []
   const shownSessions = embedded ? state?.sessions?.filter(item => item.id !== state.mainId) : state?.sessions
   const count: Partial<Record<Tab, number>> = state ? { sessions: shownSessions?.length, tasks: state.tasks.length,
-    memory: state.memories.filter(item => ['accepted', 'active'].includes(item.state)).length, changes: state.changes?.length } : {}
+    memory: state.memories.filter(usableMemory).length, changes: state.changes?.length } : {}
 
   return <div className="spirit"><style>{css}</style><div className="spirit-content">
     <header className="spirit-header">{!embedded && <div><h1>精神</h1><p className="spirit-muted">会话、正在做的事，以及留下的经验。</p></div>}
@@ -339,19 +496,8 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
               {task.experience?.result && <section className="spirit-section"><h3>留下的成果</h3><p className="spirit-prose">{task.experience.result.text}</p>{task.experience.result.limits && <p className="spirit-muted spirit-prose">尚有限制：{task.experience.result.limits}</p>}</section>}
               <History experience={task.experience} />
             </div></div>)}
-        {tab === 'memory' && <section className="spirit-section"><h2>留下的记忆</h2><p className="spirit-muted">保留的记忆会参与后续会话，并可随经验修订。遗忘会清空这条记忆的内容与来源引用，不再作为长期记忆提供；原会话与事情记录保留。</p>
-          {!state.memories.length && <div className="spirit-empty-inline">目前没有长期记忆。</div>}
-          {state.memories.map(memory => <article className="spirit-record" key={memory.id}><div className="spirit-record-meta"><span>{memoryStates[memory.state] ?? memory.state}</span><span>{memoryKinds[memory.kind] ?? memory.kind}</span></div>
-            <p className="spirit-memory-text spirit-prose">{memory.statement}</p>
-            {memory.provenance?.reason && <p className="spirit-muted spirit-prose">保留原因：{memory.provenance.reason}</p>}
-            {memory.limits && <p className="spirit-muted spirit-prose">适用限度：{memory.limits}</p>}
-            {memory.provenance?.reference && <p className="spirit-muted spirit-prose">来源记录：{memory.provenance.reference}</p>}
-            <div className="spirit-actions">
-              {memory.ticketId && state.tasks.some(item => item.id === memory.ticketId) && <button onClick={() => { setSelected(memory.ticketId); setTab('tasks') }}>查看来源</button>}
-              {memory.provenance?.sessionId && <button disabled={busy} onClick={() => void open(memory.provenance.sessionId!)}>查看来源会话</button>}
-              {['proposed', 'active'].includes(memory.state) && <><button disabled={busy} onClick={() => void decide(memory, 'reject')}>不接纳</button><button disabled={busy} onClick={() => void decide(memory, 'accept')}>接纳</button></>}
-              <button disabled={busy} onClick={() => void decide(memory, 'forget')}>遗忘此条</button></div></article>)}
-        </section>}
+        {tab === 'memory' && <Memories state={state} busy={busy || !!readError} decide={decide} open={open}
+          showTask={id => { setSelected(id); setTab('tasks') }} />}
         {tab === 'changes' && <section className="spirit-section"><h2>自身改动</h2><p className="spirit-muted">查看对自身或宿主所作改动的理由、结果与相关会话。</p>
           {!state.changes?.length && <div className="spirit-empty-inline">{state.changes ? '尚无自身改动记录。' : '自身改动记录尚未同步。'}</div>}
           {state.changes?.map(item => <article className="spirit-record" key={item.id}><div className="spirit-record-heading"><h3>{item.summary}</h3>{item.status && <span className="spirit-tag">{changeStates[item.status] ?? labels[item.status] ?? item.status}</span>}</div>
@@ -368,7 +514,7 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
 type ClientContext = Context & { sessions: ISessions }
 function modelCatalog(ctx: ClientContext): Promise<RemoteResult<ModelCatalog>> {
   // The official Web profile supplies this composition-dependent namespace.
-  return (ctx.remote as unknown as { session: { modelCatalog(): Promise<RemoteResult<ModelCatalog>> } }).session.modelCatalog()
+  return (ctx.remote as unknown as { models: { catalog(): Promise<RemoteResult<ModelCatalog>> } }).models.catalog()
 }
 
 const modelKey = (provider: string, model: string) => JSON.stringify([provider, model])
@@ -548,7 +694,7 @@ function SpiritOverlay({ ctx, useWorkspaces }: SpiritOverlayProps) {
   </>
 }
 
-export const inject = ['slots', 'sessions', 'layout', 'uiWorkspace', 'uiSession', 'remote', 'remote.session']
+export const inject = ['slots', 'sessions', 'layout', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'remote', 'remote.session']
 export function apply(ctx: ClientContext): void {
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: privateMainPanel }, () => null))
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'dsh-jingshen' },

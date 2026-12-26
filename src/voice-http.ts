@@ -80,14 +80,22 @@ export async function handleVoiceHttp(voice: VoiceService, req: IncomingMessage,
   res.once('close', close)
   try {
     if (action === 'GET status') json(res, 200, await voice.availability())
-    else if (action === 'POST call') json(res, 201, await voice.open())
+    else if (action === 'POST call') json(res, 201, await voice.open({
+      consent: url.searchParams.get('consent') ?? undefined, input: url.searchParams.get('input') ?? undefined,
+      output: url.searchParams.get('output') ?? undefined,
+    }))
+    else if (action === 'POST unmute') json(res, 200, voice.unmute(key(url, 'call')))
+    else if (action === 'POST mute') {
+      voice.mute(key(url, 'call'), key(url, 'grant'))
+      json(res, 200, { ok: true })
+    }
     else if (action === 'GET worklet.js') {
       res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
       res.end(worklet)
     } else if (action === 'GET events') events(voice, res, key(url, 'call'))
     else if (action === 'POST audio') {
       const id = key(url, 'call'), requestId = key(url, 'request')
-      json(res, 200, await voice.input(id, requestId, await readAudio(req), caller.signal))
+      json(res, 200, await voice.input(id, requestId, await readAudio(req), caller.signal, key(url, 'grant')))
     } else if (action === 'GET speech') {
       const stream = voice.speech(key(url, 'call'), key(url, 'message'), caller.signal)
       for await (const chunk of stream) {

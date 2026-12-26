@@ -17,8 +17,6 @@
         description: 从已有条件与具体经验出发，持续处理事务、形成判断并改造自身。
         order: 30
         plugins:
-          - id: tool-executor-native
-            name: '@deepseek-ai/dsh-tool-executor-native'
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -66,8 +64,8 @@
             name: '@deepseek-ai/dsh-tool-schedule'
           - id: tool-present
             name: '@deepseek-ai/dsh-tool-present'
-          - id: tool-office
-            name: '@deepseek-ai/dsh-tool-office'
+          - id: tool-document
+            name: '@deepseek-ai/dsh-tool-document'
           # The host supplies the providers and the Team board. Native tools
           # follow provider availability and the root Session's Team switch.
           - id: tool-subagent-control

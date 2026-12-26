@@ -64,7 +64,7 @@ test('status, opening a call and receiving a delivery never request cloud synthe
   const service = new VoiceService({ ctx: ctx(resolve), checkActive() {}, submit: async () => {} })
   try {
     expect((await service.availability()).output?.provider).toBe('breezeblue')
-    const call = await service.open()
+    const call = await service.open({ consent: (await service.availability()).consent, output: 'breezeblue' })
     const unopened = service.speech(call.id, text.id, signal())[Symbol.asyncIterator]()
     await expect(unopened.next()).rejects.toThrow()
     service.attach(call.id, () => {})
@@ -78,24 +78,6 @@ test('status, opening a call and receiving a delivery never request cloud synthe
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(new Headers(fetch.mock.lastCall?.[1]?.headers).get('xi-api-key')).toBe('brz_fixture_env')
   } finally { service.close() }
-})
-
-test('an explicit OpenAI protocol uses its distinct key and never resolves the BreezeBlue credential', async () => {
-  const resolve = vi.fn(async () => ({ value: 'brz_fixture_private' }))
-  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(pcm(Uint8Array.of(0, 1)))
-  const provider = new VoiceProviderDiscovery(ctx(resolve), { BREEZE_API_KEY: 'brz_fixture_env',
-    SPIRIT_TTS_PROTOCOL: 'openai', SPIRIT_TTS_API_KEY: 'only-openai' })
-  try {
-    const { output } = await provider.detect()
-    const reply = 'Nice to hear from you.'
-    await (await output!.stream({ ...text, text: reply }, signal())).cancel()
-    const [url, init] = fetch.mock.calls[0]!
-    expect(url).toBe('https://api.openai.com/v1/audio/speech')
-    expect(new Headers(init?.headers).get('xi-api-key')).toBeNull()
-    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer only-openai')
-    expect(JSON.parse(String(init?.body))).toMatchObject({ input: reply, instructions: expect.stringMatching(/^Speak naturally in English\b/u) })
-    expect(resolve).not.toHaveBeenCalled()
-  } finally { provider.close() }
 })
 
 test.each([

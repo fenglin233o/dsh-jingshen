@@ -1,31 +1,29 @@
-// Chromium and the official Harness Web profile, with real bundled speech recognition.
-// Usage: node --experimental-transform-types tests/voice-harness-browser-smoke.mjs RUNTIME PLAYWRIGHT SCRATCH [BUILT_PACKAGE]
-// Set SPIRIT_VOICE_SMOKE_BILINGUAL=1 to include English and mixed speech using FFmpeg with libflite.
+// Chromium + rc.5 real Web, real pi-ai, DeepSeek STT service and cloud provider, simulated cloud responses.
+// node tests/voice-harness-browser-smoke.mjs RUNTIME PLAYWRIGHT FRESH_SCRATCH [RELEASE.tgz]
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
+import { testLogin } from './host-login.mjs'
+let cookie
+import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
-import { LocalSpeech } from '../src/local-speech.ts'
 import { installWebProfile } from './runtime-smoke.mjs'
 
 const [runtimeArg, playwright, scratchArg, packageArg] = process.argv.slice(2)
 assert(runtimeArg && playwright && scratchArg, 'Supply RUNTIME PLAYWRIGHT SCRATCH [BUILT_PACKAGE]')
 const runtime = resolve(runtimeArg), scratch = resolve(scratchArg)
 const project = fileURLToPath(new URL('../', import.meta.url))
-const source = resolve(packageArg ?? project)
-const bilingual = process.env.SPIRIT_VOICE_SMOKE_BILINGUAL === '1'
+const archive = packageArg && resolve(packageArg)
+const source = project
+const bilingual = true
 const sampleRate = 24_000
-const ttsModel = bilingual ? 'smoke-bilingual' : 'jingshen-light'
 const { chromium } = createRequire(import.meta.url)(resolve(playwright))
 const binary = join(runtime, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
 const runtimeVersion = JSON.parse(readFileSync(join(dirname(binary), '../package.json'))).version
-assert.equal(runtimeVersion, '0.2.2-rc.5')
+assert.equal(runtimeVersion, '0.3.0-rc.5')
 assert(!existsSync(scratch), 'Use a fresh evidence directory')
 assert(['lib/client.js', 'lib/index.js'].every(entry => existsSync(join(source, entry))), 'Build Spirit first')
 
@@ -36,119 +34,78 @@ mkdirSync(state, { recursive: true }); mkdirSync(join(snapshot, 'node_modules'),
 for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'src', 'upstream', 'scripts', 'media', 'marketplace/locale']) {
   cpSync(join(source, entry), join(snapshot, entry), { recursive: true })
 }
-for (const entry of ['media/voice/local/tts', 'scripts/local-speech/ort']) {
-  if (!existsSync(join(snapshot, entry))) cpSync(join(project, entry), join(snapshot, entry), { recursive: true })
-}
 cpSync(join(project, 'tests'), join(snapshot, 'tests'), { recursive: true })
 const dependency = name => [join(source, 'node_modules', name), join(project, 'node_modules', name),
   join(runtime, 'node_modules', name)].find(existsSync)
-for (const name of ['@deepseek-ai', '@mediapipe', 'zod', 'proper-lockfile']) {
+for (const name of ['@deepseek-ai', 'zod', 'proper-lockfile']) {
   const link = name === '@deepseek-ai' ? join(runtime, 'node_modules/@deepseek-ai') : dependency(name)
   assert(link, `Missing dependency ${name}`)
   symlinkSync(link, join(snapshot, 'node_modules', name), 'dir')
 }
 
 async function makeRecording() {
-  const speech = new LocalSpeech()
-  const words = bilingual ? ['你好，你听得见我吗？', 'Wait a moment. I have another question.',
-    '帮我 check the calendar 然后告诉我几点'] : ['你好，你听得见我吗？', '等一下，我想说另一件事。']
-  try {
-    const clips = []
-    for (const text of words) clips.push(await fixturePcm(speech, text))
-    const transients = [sampleRate * 0.7, sampleRate * 1.5]
-    const pcm = Buffer.alloc(2 * sampleRate * 60)
-    let seed = 42
-    for (let i = 0; i < pcm.length / 2; i++) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-      const noise = (seed / 2 ** 31 - 1) * 0.006
-      const hum = 0.004 * Math.sin(2 * Math.PI * 120 * i / sampleRate)
-      const transient = transients.find(start => i >= start && i < start + sampleRate * 0.02)
-      const tap = transient === undefined ? 0 : (seed / 2 ** 31 - 1) * 0.3 * (1 - (i - transient) / (sampleRate * 0.02))
-      pcm.writeInt16LE(Math.round(32768 * (noise + hum + tap)), i * 2)
+  const words = ['你好，你听得见我吗？','Wait a moment. I have another question.', '帮我 check the calendar 然后告诉我几点']
+  // Harmonic test pulses, not recordings. No ASR accuracy claim.
+  const clips = words.map((_,index) => {
+    const b = Buffer.alloc(sampleRate * 2)
+    let phase = 0
+    for (let i=0;i<sampleRate;i++) {
+      phase += 2*Math.PI*(145+index*18+25*Math.sin(i/1300))/sampleRate
+      const envelope = Math.min(1,i/220,(sampleRate-i)/220)*(.7+.3*Math.sin(i/700))
+      b.writeInt16LE(Math.round(envelope*(9000*Math.sin(phase)+3200*Math.sin(phase*3)+1200*Math.sin(phase*8))),2*i)
     }
-    const tap = Buffer.alloc(2 * sampleRate * 0.02)
-    for (let i = 0; i < tap.length / 2; i++) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-      tap.writeInt16LE(Math.round(32768 * (seed / 2 ** 31 - 1) * 0.3 * (1 - 2 * i / tap.length)), 2 * i)
-    }
-    const header = Buffer.alloc(44)
-    header.write('RIFF', 0); header.writeUInt32LE(pcm.length + 36, 4)
-    header.write('WAVEfmt ', 8); header.writeUInt32LE(16, 16)
-    header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22)
-    header.writeUInt32LE(sampleRate, 24); header.writeUInt32LE(sampleRate * 2, 28)
-    header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34)
-    header.write('data', 36); header.writeUInt32LE(pcm.length, 40)
-    const recording = join(scratch, 'mic.wav')
-    writeFileSync(recording, Buffer.concat([header, pcm]))
-    return { recording, words, clips, tap, transientOffsetsMs: transients.map(sample => sample * 1000 / sampleRate) }
-  } finally { speech.close() }
-}
-const run = promisify(execFile)
-async function englishPcm(text) {
-  assert(/^[A-Za-z ,.?!]+$/u.test(text), 'The English fixture must pass plain text to Flite')
-  const escaped = text.replaceAll(',', '\\,')
-  const { stdout } = await run(process.env.SPIRIT_VOICE_SMOKE_FFMPEG ?? 'ffmpeg', [
-    '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `flite=text=${escaped}:voice=slt`,
-    '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', '-',
-  ], { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024, timeout: 10_000 })
-  return stdout
-}
-async function mandarinPcm(speech, text) {
-  const stream = await speech.synthesize({ text }, AbortSignal.timeout(30_000))
-  return Buffer.from(await new Response(stream).arrayBuffer())
-}
-function trimPcm(audio) {
-  let start = 0, end = audio.length
-  while (start < end && Math.abs(audio.readInt16LE(start)) < 256) start += 2
-  while (end > start && Math.abs(audio.readInt16LE(end - 2)) < 256) end -= 2
-  const padding = Math.round(sampleRate * 0.035) * 2
-  return audio.subarray(Math.max(0, start - padding), Math.min(audio.length, end + padding))
-}
-async function fixturePcm(speech, text) {
-  if (!/[A-Za-z]/u.test(text)) return mandarinPcm(speech, text)
-  if (!/\p{Script=Han}/u.test(text)) return englishPcm(text)
-  const clips = []
-  for (const segment of text.match(/[A-Za-z]+(?: [A-Za-z]+)*|[\p{Script=Han}，。！？]+/gu)) {
-    const pcm = /[A-Za-z]/u.test(segment) ? await englishPcm(segment) : await mandarinPcm(speech, segment)
-    clips.push(trimPcm(pcm))
+    return b
+  })
+  const transients = [sampleRate * 0.7, sampleRate * 1.5]
+  const pcm = Buffer.alloc(2 * sampleRate * 60)
+  let seed = 42
+  for (let i = 0; i < pcm.length / 2; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    const noise = (seed / 2 ** 31 - 1) * 0.006
+    const hum = 0.004 * Math.sin(2 * Math.PI * 120 * i / sampleRate)
+    const transient = transients.find(start => i >= start && i < start + sampleRate * 0.02)
+    const tap = transient === undefined ? 0 : (seed / 2 ** 31 - 1) * 0.3 * (1 - (i - transient) / (sampleRate * 0.02))
+    pcm.writeInt16LE(Math.round(32768 * (noise + hum + tap)), i * 2)
   }
-  return Buffer.concat(clips)
+  const tap = Buffer.alloc(2 * sampleRate * 0.02)
+  for (let i = 0; i < tap.length / 2; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    tap.writeInt16LE(Math.round(32768 * (seed / 2 ** 31 - 1) * 0.3 * (1 - 2 * i / tap.length)), 2 * i)
+  }
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0); header.writeUInt32LE(pcm.length + 36, 4)
+  header.write('WAVEfmt ', 8); header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(sampleRate, 24); header.writeUInt32LE(sampleRate * 2, 28)
+  header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34)
+  header.write('data', 36); header.writeUInt32LE(pcm.length, 40)
+  const recording = join(scratch, 'mic.wav')
+  writeFileSync(recording, Buffer.concat([header, pcm]))
+  return { recording, words, clips, tap, transientOffsetsMs: transients.map(sample => sample * 1000 / sampleRate) }
 }
 const { clips, tap, ...microphone } = await makeRecording()
-await installWebProfile({ binary, home, profileName, scratch, snapshot })
-writeFileSync(join(home, 'profiles', profileName, 'cordis.patch.yml'), [
+await installWebProfile({ binary, home, profileName, scratch, snapshot, archive })
+const profile = join(home, 'profiles', profileName)
+const wire = join(scratch,'controlled.ndjson')
+const readWire = () => existsSync(wire) ? readFileSync(wire,'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : []
+const recorded = kind => readWire().filter(row=>row.kind === kind)
+writeFileSync(join(profile, 'cordis.patch.yml'), [
   '- id: dsh-spirit', '  config:', `    stateDir: ${JSON.stringify(state)}`, '    openIntervalMinutes: 0',
-  '- id: agent-default-model', '  config:', '    provider: spirit-fixture', '    model: fixture-one',
-  ...['llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'session-title-llm'].flatMap(id => [`- id: ${id}`, '  disabled: true']),
-  '- insert:', '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(join(snapshot, 'tests/runtime-smoke.mjs'))}`, '',
+  '- id: agent-default-model', '  config:', '    provider: openai', '    model: gpt-6.3-astra',
+  '- id: llm-pi-ai', '  config:', '    providers:', '      openai:', '        apiKeyEnv: FIXTURE_OPENAI',
+  '- id: session-title-llm', '  disabled: true',
+  '- insert:',
+  ...[['speech-to-text','dsh-experimental-speech-to-text'],['speech-to-text-deepseek','dsh-speech-to-text-deepseek']].flatMap(([id,name])=>[
+    '    - id: ' + id, '      name: ' + JSON.stringify(join(runtime, 'node_modules/@deepseek-ai',name,'lib/index.js')),
+    ...(id === 'speech-to-text' ? ['      config:', '        defaultProvider: deepseek-asr'] : [])]),
+  '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(join(snapshot, 'tests/runtime-smoke.mjs'))}`, '',
 ].join('\n'))
-const synthesisRequests = []
-const fixtureSpeech = bilingual ? new LocalSpeech() : undefined
-const fixtureTts = bilingual ? createServer(async (req, res) => {
-  if (req.method !== 'POST' || req.url !== '/v1/audio/speech') { res.writeHead(404).end(); return }
-  try {
-    let raw = ''
-    for await (const chunk of req) raw += chunk
-    const body = JSON.parse(raw)
-    assert.equal(body.model, ttsModel)
-    assert.equal(body.response_format, 'pcm')
-    assert.equal(body.voice, 'slt')
-    const pcm = await fixturePcm(fixtureSpeech, body.input)
-    synthesisRequests.push({ ...body, bytes: pcm.length })
-    res.writeHead(200, { 'content-type': 'audio/pcm' }).end(pcm)
-  } catch (error) { res.writeHead(500).end(String(error)) }
-}) : undefined
-if (fixtureTts) await new Promise(ready => fixtureTts.listen(0, '127.0.0.1', ready))
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-  !/^(?:SPIRIT|JINGSHEN)_(?:TTS|ASR)_|^BREEZE_API_KEY$/u.test(key)))
-const fixtureTtsEnv = fixtureTts ? {
-  SPIRIT_TTS_BASE_URL: `http://127.0.0.1:${fixtureTts.address().port}/v1`, SPIRIT_TTS_PROTOCOL: 'openai',
-  SPIRIT_TTS_VOICE: 'slt', SPIRIT_TTS_STYLE: 'instructions',
-} : undefined
-const child = spawn(process.execPath, [binary, '--profile', profileName, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
-  cwd: scratch, env: { ...env, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', SPIRIT_TEST_RUNTIME: runtime,
-    SPIRIT_TEST_TOKEN: token, SPIRIT_TEST_ADDRESS_FILE: address, SPIRIT_TEST_BROWSER_MEDIA: '1', SPIRIT_TTS_MODEL: ttsModel,
-    ...fixtureTtsEnv },
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => ['PATH','USER','LANG','SHELL','TMPDIR','XDG_DATA_HOME','XDG_CACHE_HOME'].includes(key)))
+const child = spawn(process.execPath, ['--import', join(snapshot,'tests/fixtures/cloud-wire.mjs'), binary,
+  '--profile', profileName, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+  cwd: scratch, env: { ...env, HOME: home, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', SPIRIT_TEST_RUNTIME: runtime,
+    SPIRIT_TEST_TOKEN: token, SPIRIT_TEST_ADDRESS_FILE: address, SPIRIT_TEST_WIRE: wire,
+    FIXTURE_OPENAI: 'fixture-openai', DEEPSEEK_API_KEY: 'fixture-deepseek', BREEZE_API_KEY: 'fixture-breeze' },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 let hostOutput = ''
@@ -166,7 +123,7 @@ async function poll(check, label, timeout = 25_000) {
   throw new Error(`Timed out waiting for ${label}`)
 }
 const api = async (origin, path) => {
-  const response = await fetch(origin + path, { headers: { 'x-personal-spirit': '1', authorization: `Bearer ${token}` },
+  const response = await fetch(origin + path, { headers: { cookie, 'x-personal-spirit': '1', authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(5000) })
   return response.ok ? response.json() : undefined
 }
@@ -183,19 +140,21 @@ try {
     return existsSync(address) && hostOutput.match(/dsh web: (http:\/\/[^\s]+)/)?.[1]
   }, 'Harness Web entry', 65_000)
   const origin = new URL(uri).origin
+  cookie = await testLogin(uri, origin)
   const chat = () => api(origin, '/personal-spirit/api/chat')
   const { mainId } = await poll(chat, 'Spirit mounted', 40_000)
   const availability = await api(origin, '/personal-spirit/api/voice/status')
-  assert.equal(availability?.input?.location, 'host-local')
-  assert.equal(availability.input.name, '随包中英语音识别')
-  assert.equal(availability.output.model, ttsModel)
-  assert.equal(availability.output.location, 'host-local')
-
+  assert.equal(availability?.input?.kind, 'native-audio', JSON.stringify(availability))
+  assert.equal(availability.output.provider, 'breezeblue')
+  assert(!readWire().some(item => ['astra-pcm','deepseek-asr','breeze'].includes(item.kind)))
+  if (archive) for (const path of ['lib/index.js','lib/client.js','package.json']) {
+    assert.equal(digest(join(profile,'node_modules','dsh-jingshen',path)),digest(join(snapshot,path)))
+  }
   browser = await chromium.launch({ executablePath: process.env.SPIRIT_VOICE_SMOKE_CHROMIUM ?? '/usr/bin/chromium',
     headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
       `--use-file-for-fake-audio-capture=${microphone.recording}%noloop`] })
   const setup = async options => {
-    const context = await browser.newContext({ locale: 'zh-CN', colorScheme: 'light', permissions: ['microphone'], ...options })
+    const context = await browser.newContext({ locale: 'zh-CN', colorScheme: 'light', permissions: ['microphone','camera'], ...options })
     const target = await context.newPage()
     page = target
     await page.addInitScript(captureRate => {
@@ -353,6 +312,9 @@ try {
     assert.equal(speechText(message.text), speechText(expected))
     return message
   }, `utterance ${index + 1} publication`)
+  assert.match(await voiceStatus(page).innerText(),/Astra 原生音频/)
+  assert.equal(recorded('astra-pcm').length,0)
+  await shot(page,'before-call')
   await button(page, '接通并开麦').click()
   await voicePhase(page, '等你开口')
   assert(requests.every(entry => entry.language == null), 'The browser did not send a language hint')
@@ -416,7 +378,7 @@ try {
     window.mediaSmoke.tracks[0].readyState === 'ended' && window.mediaSmoke.fileTracks[0].readyState === 'ended')
   await voicePhase(page, '已关闭麦克风')
   assert.equal(onlyRequests('interrupt').length, 2)
-  assert.equal(onlyRequests('audio').length, microphone.words.length, 'Only the expected utterances reached bundled ASR')
+  assert.equal(onlyRequests('audio').length, microphone.words.length, 'Only the expected utterances reached the controlled cloud boundary')
   await button(page, '挂断').click()
   await poll(() => requests.find(entry => entry.endpoint === 'hangup' && entry.status === 200), 'host hangup')
   await button(page, '返回通讯').click()
@@ -437,52 +399,74 @@ try {
 
   const playback = await readPlayback(desktop)
   assert(playback.stopped.filter(item => item.wasPlaying).length >= 2)
-  assert(requests.filter(entry => entry.endpoint === 'audio' && entry.status === 200).length >= audio.length)
-  if (bilingual) {
-    const instructionPrefixes = ['用自然的普通话', 'Speak naturally in English', 'Speak naturally in both Mandarin and English']
-    for (const [index, reply] of replies.entries()) {
-      const chunks = synthesisRequests.filter(entry => reply.text.includes(entry.input.trim()))
-      assert(chunks.length > 0 && chunks.every(entry => entry.bytes > 0), 'The loopback backend synthesized every reply')
-      assert(chunks.every(entry => entry.instructions?.startsWith(instructionPrefixes[index])),
-        'The backend received delivery instructions matching each reply’s language')
-    }
+  const synthesis = recorded('breeze')
+  assert.deepEqual(synthesis.map(r=>r.language),['zh','en',undefined])
+  assert.equal(synthesis[2].model,'breeze-tts-2-multilingual')
+  assert.equal(recorded('astra-pcm').length,3)
+  assert.equal(postedWavs.length,3)
+  for (const [i,wav] of postedWavs.entries()) {
+    assert.equal(recorded('astra-pcm')[i].sha256,createHash('sha256').update(wav.subarray(44)).digest('hex'))
   }
+  assert(recorded('text').some(r=>r.sawObservation))
+  assert(recorded('review').length >= 5)
+  const post = async (path, data) => {
+    const response = await fetch(origin + '/personal-spirit/api/' + path, {
+      method: 'POST', headers: { cookie, 'x-personal-spirit':'1',
+        'content-type': data instanceof Uint8Array ? 'audio/wav' : 'application/json' },
+      body: data instanceof Uint8Array ? data : JSON.stringify(data) })
+    const value = await response.json()
+    assert(response.ok, JSON.stringify(value))
+    return value
+  }
+  // Verify the real pi-ai serialization of camera frames using a synthetic camera.
+  await button(mobile,'视觉').click()
+  const controls = mobile.locator('.spirit-vision-controls')
+  const check = controls.locator('input[type=checkbox]').first()
+  await check.check({timeout:8000})
+  await button(mobile,'开启摄像头').click()
+  await poll(()=>recorded('image').length >= 2,'camera passes through official image input')
+  assert.deepEqual(recorded('image').slice(0,2).map(i=>i.frames.length),[1,2])
+  await button(mobile,'视觉已开启').click()
+  await button(mobile,'接通并开麦').click()
+  await voicePhase(mobile,'等你开口')
+  writeFileSync(wire+'.hold','hold')
+  page = mobile
+  await feed(clips[0], 'hold until switch')
+  await poll(()=>recorded('astra-pcm').length===4,'in-flight audio')
+  await post('model',{ provider:'deepseek-official',model:'deepseek-flash' })
+  await poll(()=>recorded('aborted').length===1,'model switch canceled HTTP')
+  await mobile.waitForFunction(()=>window.mediaSmoke.tracks.every(t=>t.readyState==='ended'))
+  await poll(async()=>!(await api(origin,'/personal-spirit/api/vision')).active,'camera stopped')
+  const current = await api(origin,'/personal-spirit/api/voice/status')
+  assert.equal(current.input?.kind,'deepseek-asr',JSON.stringify(current))
+  const { id } = await post('voice/call?' + new URLSearchParams({ consent:current.consent, input:current.input.kind }),{})
+  const events = await fetch(origin + '/personal-spirit/api/voice/events?call='+id,{ headers:{ cookie,'x-personal-spirit':'1' } })
+  const reader = events.body.getReader()
+  await reader.read()
+  const { grant } = await post('voice/unmute?call='+id,{})
+  const reply = await post('voice/audio?' + new URLSearchParams({call:id,grant,request:'official-asr'}),postedWavs[0])
+  assert.equal(reply.text,'')
+  await post('voice/hangup?call='+id,{})
+  await reader.cancel()
+  assert.equal(recorded('deepseek-asr').length,1)
+  assert.equal(recorded('deepseek-asr')[0].sha256,createHash('sha256').update(postedWavs[0]).digest('hex'))
   assert.deepEqual(errors, [])
-  const trace = await api(origin, '/__spirit-fixture/trace')
-  const decisions = trace.trace.filter(entry => entry.sessionId === mainId && entry.purpose === 'spirit-mediation')
-  assert(decisions.filter(entry => entry.decision === 'publish').length >= 4)
-  const asrDirectory = join(snapshot, 'media/voice/local/asr')
-  const asrAssets = readdirSync(asrDirectory).filter(file => /\.(onnx|data)$/u.test(file) || file === 'tokens.txt').sort()
-  assert(asrAssets.length >= 2)
-  const report = join(scratch, 'report.json')
+  const report = join(scratch,'report.json')
   writeFileSync(report, JSON.stringify({
-    passed: true, runtimeVersion, chromium: browser.version(), package: JSON.parse(readFileSync(join(snapshot, 'package.json'))).version,
-    platform: process.platform, build: {
-      server: digest(join(snapshot, 'lib/index.js')), client: digest(join(snapshot, 'lib/client.js')),
-      asrModel: Object.fromEntries(asrAssets.map(file => [file, digest(join(asrDirectory, file))])),
-      vadWasm: digest(join(snapshot, 'media/voice/vad/fvad.wasm')),
-    },
-    scenario: bilingual ? 'automatic bilingual' : 'Mandarin', availability, microphone, speechRecognition: audio,
-    publishedReplies: replies, decisions, requests, playback, ...(bilingual ? { synthesisRequests } : {}),
-    screenshots: ['main.png', 'panel.png', 'phone.png', 'mobile-call.png'],
-    scope: 'Model replies came from a deterministic local fixture. Chromium captured room noise and taps through its file microphone and mixed the timed speech clips into a real MediaStream. The application used its own VAD, bundled recognizer, and Web Audio output. '
-      + (bilingual ? 'Mandarin and English speech used optional PrimeTTS and Flite via a loopback OpenAI-compatible PCM endpoint.'
-        : 'Mandarin speech used the optional PrimeTTS assets.'),
+    passed:true, runtimeVersion, chromium:browser.version(), package:JSON.parse(readFileSync(join(snapshot,'package.json'))).version,
+    server:digest(join(snapshot,'lib/index.js')), client:digest(join(snapshot,'lib/client.js')), archive:archive && digest(archive),
+    requests:readWire(), played:replies.length, interruptions:onlyRequests('interrupt').length,
+    checks:['consent before recording','native audio PCM matches capture','observation separated from owner text',
+      'mute, hangup and reconnect','one and two image inputs','model change aborts camera and pending audio',
+      'official DeepSeek ASR multipart WAV matches capture','mobile layout','Breeze playback and barge-in'],
+    scope:'Real Web, official pi-ai and speech plugins. Synthetic signals, simulated HTTP responses. No network inference or accuracy test.',
   }, null, 2))
   console.log(report)
 } catch (error) {
-  await page?.screenshot({ path: join(scratch, 'browser-failure.png'), timeout: 5000 }).catch(() => {})
-  const playback = desktop && await readPlayback(desktop).catch(() => {})
-  for (const [index, wav] of postedWavs.entries()) {
-    if (wav) writeFileSync(join(scratch, `asr-${index + 1}.wav`), wav)
-  }
-  writeFileSync(join(scratch, 'failure.json'), JSON.stringify({ bilingual, microphone, errors, requests, audio, playback, synthesisRequests }, null, 2))
-  process.stderr.write(`Voice smoke evidence directory ${scratch}\n`)
+  await page?.screenshot({ path: join(scratch,'browser-failure.png') }).catch(()=>{})
+  console.error('Browser evidence',scratch, errors, readWire().slice(-5))
   throw error
 } finally {
   await browser?.close()
   child.kill('SIGTERM')
-  fixtureTts?.close()
-  fixtureTts?.closeAllConnections()
-  fixtureSpeech?.close()
 }

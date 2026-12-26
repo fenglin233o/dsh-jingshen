@@ -222,6 +222,113 @@ it('自主记忆保留来源和限度，待接纳记忆只在本人操作后确�
   expect(view.open).toHaveBeenCalledWith('source-session')
 })
 
+const replaceText = async (field: HTMLTextAreaElement | HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value)
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const meaning = (name: string, basis: string[] = []) => ({
+  name, basis, materials: ['observation'], cases: [], usable: true, blockedBy: [] as string[],
+})
+it('接纳、可用性和相抵的结果分别呈现，可以沿依据往返，遗忘材料不从旧记录渲染', async () => {
+  const memories = [
+    { id: 'dependent', state: 'active', statement: '只查看目录', meaning: {
+      ...meaning('检查方法', ['source']), usable: false, blockedBy: ['source'] } },
+    { id: 'source', state: 'accepted', statement: '目录总是最新', provenance: { kind: 'model' }, meaning: {
+      ...meaning('目录时效'), usable: false, blockedBy: ['source'], cases: [
+        { outcome: 'met', condition: '内网', materialIds: ['first'] },
+        { outcome: 'counter', condition: '离线', materialIds: ['second'] },
+        { outcome: 'conflict', condition: '<img src=x>', materialIds: ['first', 'third'] },
+      ] } },
+    { id: 'other', state: 'active', statement: '正式版以签名为准', meaning: meaning('无关依据') },
+    { id: 'gone', state: 'forgotten', statement: '不应重显的材料' },
+  ]
+  vi.stubGlobal('fetch', vi.fn(async () => response({ ...base(), memories })))
+  const view = await mount()
+  await act(async () => { view.tab('记忆').click() })
+  expect(view.tab('记忆').textContent).toBe('记忆1')
+  expect(view.node.textContent).not.toContain('不应重显的材料')
+  await view.click('目录时效 · 本人已确认')
+  expect(view.node.querySelectorAll('article')).toHaveLength(1)
+  expect(view.node.textContent).toContain('不能直接沿用')
+  expect(view.node.textContent).toContain('模型记录')
+  expect(view.node.textContent).toContain('以此为依据的记忆')
+  expect(view.node.querySelector('.spirit-memory-cases img')).toBeNull()
+  expect([...view.node.querySelectorAll('.spirit-memory-cases strong')].map(el => el.textContent)).toEqual(['符合判据','出现反例','结果相抵'])
+  await view.click('检查方法 · 自主保留')
+  expect(view.node.textContent).toContain('已失效的依据')
+  await view.click('返回记忆列表')
+  await replaceText(view.node.querySelector<HTMLInputElement>('input[type=search]')!, '离线')
+  expect(view.node.querySelectorAll('article')).toHaveLength(1)
+  expect(view.node.textContent).toContain('目录时效')
+})
+
+it('纠正须提交本人写下的内容，已接纳条目可以撤回，遗忘前能取消', async () => {
+  const source = { id: 'source', state: 'active', statement: '原判断', provenance: { kind: 'model' }, meaning: meaning('草案') }
+  const owner = { id: 'revision', state: 'accepted', statement: '只有内网目录保持同步', replaces: source.id,
+    provenance: { kind: 'owner', reason: '外网更新滞后' }, meaning: meaning('目录') }
+  const memories = [source]
+  const submitted: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/memory')) {
+      const data = JSON.parse(String(init?.body))
+      submitted.push(data)
+      if (data.action === 'correct') { source.state = 'superseded'; memories.unshift(owner) }
+      if (data.action === 'reject') owner.state = 'rejected'
+      if (data.action === 'forget') memories.shift()
+      return response(owner)
+    }
+    return response({ ...base(), memories })
+  }))
+  const view = await mount()
+  await act(async () => { view.tab('记忆').click() })
+  await view.click('纠正')
+  const fields = view.node.querySelectorAll('textarea')
+  await replaceText(fields[0]!, '  ')
+  expect(view.button('确认纠正').disabled).toBe(true)
+  await replaceText(fields[0]!, owner.statement)
+  await replaceText(fields[1]!, owner.provenance.reason)
+  expect(submitted).toEqual([])
+  await view.click('确认纠正')
+  expect(submitted).toEqual([{ action: 'correct', id: source.id,
+    correction: { statement: owner.statement, reason: owner.provenance.reason } }])
+  expect(view.node.textContent).toContain('本人纠正')
+  expect(view.node.textContent).toContain('修订前的记录')
+  await view.click('遗忘此条')
+  expect(view.node.textContent).toContain('独立备份仍会保留')
+  await view.click('取消')
+  expect(submitted).toHaveLength(1)
+  await view.click('撤回此条')
+  expect(submitted.at(-1)).toEqual({ action: 'reject', id: owner.id })
+  expect(view.tab('记忆').textContent).toBe('记忆0')
+  await view.click('遗忘此条')
+  await view.click('确认遗忘')
+  expect(submitted.at(-1)).toEqual({ action: 'forget', id: owner.id })
+  expect(view.node.textContent).not.toContain(owner.statement)
+  expect(view.node.textContent).toContain(source.statement)
+})
+
+it('轮询保留未交的纠正草稿，实际前提改变时阻止用旧画面提交', async () => {
+  vi.useFakeTimers()
+  const memory = { id: 'source', state: 'active', statement: '原判断', meaning: meaning('目录') }
+  const fetcher = vi.fn(async (_url: string) => response({ ...base(), memories: [memory] }))
+  vi.stubGlobal('fetch', fetcher)
+  const view = await mount()
+  await act(async () => { view.tab('记忆').click() })
+  await view.click('纠正')
+  const draft = view.node.querySelector('textarea')!
+  await replaceText(draft, '更新后的判断')
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(view.button('确认纠正').disabled).toBe(false)
+  expect(draft.value).toBe('更新后的判断')
+  memory.meaning.usable = false
+  memory.meaning.blockedBy = ['former']
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(view.button('确认纠正').disabled).toBe(true)
+  expect(view.node.querySelector('[role=alert]')?.textContent).toContain('依据已发生变化')
+  await view.click('确认纠正')
+  expect(fetcher.mock.calls.every(([url]) => url.endsWith('/state'))).toBe(true)
+})
+
 it('读取失败可重试，不会一直假装正在加载；恢复后进入已知主会话', async () => {
   const fetcher = vi.fn().mockRejectedValueOnce(new Error('离线')).mockResolvedValue(response(base()))
   vi.stubGlobal('fetch', fetcher)

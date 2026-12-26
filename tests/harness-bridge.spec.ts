@@ -74,7 +74,8 @@ function fixture(options: HarnessBridgeOptions = {}) {
   const workspaceResolve = vi.fn(async (path: string) => workspaces.get(path))
   const ctx = {
     agents: { get: (id: string) => agents.get(id) },
-    sessionController: { resolveAgent, create, list, page, search, rename, modelCatalog: vi.fn(async () => catalog) },
+    sessionController: { resolveAgent, create, list, page, search, rename },
+    modelController: { catalog: vi.fn(async () => catalog) },
     sessionPersistence: { flush, open },
     workspaceRegistry: { create: workspaceCreate, resolveByPath: workspaceResolve },
     permissionPresets: { resolve: permissionResolve, current: (session: { id: string }) => presets.get(session.id) ?? 'workspace-write', set: setPermission,
@@ -84,7 +85,7 @@ function fixture(options: HarnessBridgeOptions = {}) {
   return { bridge: new HarnessBridge(ctx, options), ctx, agents, logs, makeAgent, calls, resolveAgent, create, flush, open, list, page, search, catalog, resolveCallConfig, setPermission, rename, workspaces, workspaceCreate, workspaceResolve }
 }
 
-describe('Harness 0.2.2-rc.5 native Spirit bridge', () => {
+describe('Harness 0.3.0-rc.5 native Spirit bridge', () => {
   const record = (seq: number, type: string, data: SessionPage['records'][number]['event']['data']): SessionPage['records'][number] =>
     ({ type: 'event', event: { seq, type, time: 1, data } })
   const user = (id: string, kind = 'user', principal?: unknown) => ({ role: 'user', id, content: [{ type: 'text', text: 'Owner request' }],
@@ -307,11 +308,12 @@ describe('Harness 0.2.2-rc.5 native Spirit bridge', () => {
 
   it('finds the current owner input through native snapshots, skill catalogs and model-switch notices', async () => {
     const f = fixture()
-    f.page.mockResolvedValueOnce({ cursor: 10, hasMore: true, records: [
+    f.page.mockResolvedValueOnce({ cursor: 11, hasMore: true, records: [
       record(5, 'turn/start', { turn: 2 }), record(6, 'user/message', user('owner-2')),
       record(7, 'user/message', user('runtime', 'runtime-context')), record(8, 'user/message', user('switch', 'model-selection')),
       record(9, 'user/message', { ...user('catalog'), source: { kind: 'skill-catalog', form: 'catalog' } }),
       record(10, 'user/message', { ...user('time'), source: { kind: 'time-context', form: 'snapshot' } }),
+      record(11, 'user/message', { ...user('policy'), source: { kind: 'agent-instructions', form: 'instructions' } }),
     ] })
     expect(await f.bridge.latestOwnerRequest('a')).toEqual({ sessionId: 'a', id: 'owner-2', text: 'Owner request' })
     expect(f.resolveAgent).not.toHaveBeenCalled()

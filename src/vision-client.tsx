@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { VisionObservation } from './vision.ts'
+import type { VisionRoute } from './vision-model.ts'
 import { MediaIcon } from './media-icons.tsx'
 import { bindCapturedVideo, type CapturedVideoControls } from './vision-tab.ts'
 import { permittedVideoUrl, videoHost } from './vision-url.ts'
@@ -7,16 +9,16 @@ const apiPath = '/personal-spirit/api/vision'
 const cadence = 850
 const maxVideoBytes = 25 * 1024 * 1024
 type Source = 'camera' | 'screen' | 'video-tab' | 'tab-video' | 'video' | 'video-library'
-type Detection = { label: string; confidence: number; box: [number, number, number, number] }
+type Capability = { route: VisionRoute; registration: string; canRemember: boolean }
+type Poll = { command?: WatchCommand; watching: boolean; wantImage: boolean; reading?: VisionObservation; pending: boolean; archiveError?: boolean }
 type WatchCommand = { id: string; action: 'play' | 'stop'; expires: number; url?: string }
 type Capture = {
   token: string; source: Source; stream?: MediaStream; media?: string; objectUrl?: string
   tab?: CapturedVideoControls
   allowedHost?: string; download?: AbortController; downloadedUrl?: string
-  worker: Worker; timer?: number; controller: AbortController; ready: boolean; seq: number
+  timer?: number; deadlineTimer?: number; controller: AbortController; seq: number
   command?: WatchCommand; lastMediaTime?: number; lastCapturedAt?: number
-  pendingFrame?: { capturedAt: number; mediaTime?: number; commandId?: string }
-  polling?: boolean; sending?: boolean; lastPollAt?: number
+  polling?: boolean
 }
 type Props = {
   paused?: boolean
@@ -86,13 +88,33 @@ function clearPlayer(value: Capture, element: HTMLVideoElement): void {
   value.downloadedUrl = undefined
 }
 
+function jpeg(element: HTMLVideoElement, maxEdge: number): string {
+  const canvas = document.createElement('canvas')
+  const scale = Math.min(1, maxEdge / Math.max(element.videoWidth, element.videoHeight))
+  canvas.width = Math.max(1, Math.round(element.videoWidth * scale))
+  canvas.height = Math.max(1, Math.round(element.videoHeight * scale))
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('浏览器无法读取这帧画面。')
+  context.drawImage(element, 0, 0, canvas.width, canvas.height)
+  const encoded = canvas.toDataURL('image/jpeg', 0.77)
+  const prefix = 'data:image/jpeg;base64,'
+  if (!encoded.startsWith(prefix) || encoded.length === prefix.length) throw new Error('浏览器无法编码当前画面。')
+  return encoded.slice(prefix.length)
+}
+
 export function VisionControls({ paused = false, inPhone, callInProgress, open, panelId, onToggle, onWatchingChange }: Props) {
   const [status, setStatus] = useState('')
   const [source, setSource] = useState<Source>()
   const [watching, setWatching] = useState(false)
   const [starting, setStarting] = useState(false)
   const [canSend, setCanSend] = useState(false)
-  const [labels, setLabels] = useState<string[]>([])
+  const [capability, setCapability] = useState<Capability>()
+  const [unavailable, setUnavailable] = useState('')
+  const [share, setShare] = useState(false)
+  const [remember, setRemember] = useState(false)
+  const [reading, setReading] = useState<VisionObservation>()
+  const [pending, setPending] = useState(false)
+  const [archiveError, setArchiveError] = useState(false)
   const [remote, setRemote] = useState('')
   const [libraryHost, setLibraryHost] = useState('upload.wikimedia.org')
   const video = useRef<HTMLVideoElement>(null)
@@ -108,15 +130,16 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
   const end = useCallback((keepalive = false) => {
     generation.current++
     startingCapture.current?.controller.abort()
+    startingCapture.current = undefined
     const value = capture.current
     capture.current = undefined
     if (value) {
       window.clearInterval(value.timer)
+      window.clearTimeout(value.deadlineTimer)
       if (value.command?.action === 'play') void value.tab?.control('stop').catch(() => {})
       value.download?.abort()
       if (value.downloadedUrl) URL.revokeObjectURL(value.downloadedUrl)
       value.controller.abort()
-      value.worker.terminate()
       for (const track of value.stream?.getTracks() ?? []) track.stop()
       if (value.objectUrl) URL.revokeObjectURL(value.objectUrl)
       void post('/stop', { token: value.token }, { keepalive }).catch(() => {})
@@ -130,7 +153,11 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
     }
     setSource(undefined)
     setCanSend(false)
-    setLabels([])
+    setReading(undefined)
+    setPending(false)
+    setArchiveError(false)
+    setShare(false)
+    setRemember(false)
     setStarting(false)
     setWatching(false)
   }, [])
@@ -152,6 +179,22 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
   }, [end, inPhone, callInProgress])
   useEffect(() => { onWatchingChange?.(watching) }, [watching, onWatchingChange])
 
+  useEffect(() => {
+    if (source || starting || !open || !inPhone || paused) return
+    const controller = new AbortController()
+    setCapability(undefined)
+    setUnavailable('')
+    setShare(false)
+    setRemember(false)
+    void post<Capability>('/capability', {}, { signal: controller.signal }).then(value => {
+      if (!value?.route?.provider || !value.route.model || !value.registration) throw new Error('无法确认模型图像能力。')
+      if (!controller.signal.aborted) setCapability(value)
+    }).catch(error => {
+      if (!controller.signal.aborted) setUnavailable(error instanceof Error ? error.message : '无法确认模型能力。')
+    })
+    return () => controller.abort()
+  }, [source, starting, paused, open, inPhone])
+
   const fail = (value: Capture, error: unknown) => {
     if (capture.current !== value || value.controller.signal.aborted) return
     end()
@@ -166,7 +209,7 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
     value.lastMediaTime = undefined
     setWatching(false)
     setCanSend(false)
-    setLabels([])
+    setReading(undefined)
     try {
       await post('/ended', { token: value.token, commandId: command.id, ...(failed ? { failed: true } : {}) },
         { signal: value.controller.signal })
@@ -197,26 +240,21 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
     }
   }
 
-  const sample = async (value: Capture, element: HTMLVideoElement, playerTime?: number) => {
-    if (!value.ready || value.pendingFrame || value.sending || element.paused || element.readyState < 2
-      || !element.videoWidth || !element.videoHeight) return
+  const sample = async (value: Capture, element: HTMLVideoElement, wantImage: boolean, playerTime?: number) => {
+    if (capture.current !== value || element.paused || element.readyState < 2 || !element.videoWidth || !element.videoHeight) return
     const mediaTime = element.currentTime
     if (value.lastMediaTime === mediaTime) return
     value.lastMediaTime = mediaTime
-    const capturedAt = Date.now(), timestamp = performance.now()
-    const width = Math.min(480, element.videoWidth)
+    const capturedAt = Date.now()
     const observedTime = isAuthorizedVideo(value.source) ? mediaTime : playerTime
-    value.pendingFrame = { capturedAt,
-      ...(observedTime !== undefined ? { mediaTime: observedTime, commandId: value.command?.id } : {}) }
-    let bitmap: ImageBitmap | undefined
-    try {
-      bitmap = await createImageBitmap(element, { resizeWidth: width,
-        resizeHeight: Math.max(1, Math.round(element.videoHeight * width / element.videoWidth)), resizeQuality: 'low' })
-      if (capture.current !== value) return
-      value.worker.postMessage({ type: 'detect', bitmap, timestamp }, [bitmap])
-      bitmap = undefined
-    } catch (error) { fail(value, error) }
-    finally { bitmap?.close() }
+    // A small heartbeat proves real progress even when the model is still busy.
+    const frame = { token: value.token, seq: ++value.seq, capturedAt, commandId: value.command?.id,
+      mediaTime: observedTime, data: wantImage ? jpeg(element, 640) : undefined }
+    const { accepted } = await post<{ accepted: boolean }>('/frame', frame, { signal: value.controller.signal })
+    if (capture.current === value && accepted && frame.commandId === value.command?.id) {
+      value.lastCapturedAt = capturedAt
+      setCanSend(true)
+    }
   }
 
   const update = async (value: Capture, element: HTMLVideoElement) => {
@@ -226,27 +264,24 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
       if (value.lastCapturedAt && Date.now() - value.lastCapturedAt > 3900) {
         value.lastCapturedAt = undefined
         setCanSend(false)
-        setLabels([])
+        setReading(undefined)
       }
       const controlsPlayer = isAuthorizedVideo(value.source) || value.tab
       let playerTime: number | undefined
-      if (!controlsPlayer && Date.now() - (value.lastPollAt ?? 0) >= 2000) {
-        value.lastPollAt = Date.now()
-        await post('/poll', { token: value.token }, { signal: value.controller.signal })
-        if (capture.current !== value) return
-      }
+      const state = await post<Poll>('/poll', { token: value.token }, { signal: value.controller.signal })
+      if (capture.current !== value) return
+      setWatching(state.watching)
+      setReading(state.reading)
+      setPending(state.pending)
+      setArchiveError(!!state.archiveError)
       if (controlsPlayer) {
-        const state = await post<{ command?: WatchCommand; watching: boolean }>('/poll', { token: value.token },
-          { signal: value.controller.signal })
-        if (capture.current !== value) return
-        setWatching(state.watching)
         const next = state.command
         if (next?.id !== value.command?.id) {
           value.command = next
           value.lastMediaTime = undefined
           value.lastCapturedAt = undefined
           setCanSend(false)
-          setLabels([])
+          setReading(undefined)
           if (value.tab) {
             if (next) await value.tab.control(next.action)
           } else {
@@ -264,13 +299,13 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
           if (target.playing && value.command?.action === 'play') playerTime = target.time
         } else if (value.command?.action !== 'play') return
       }
-      await sample(value, element, playerTime)
+      await sample(value, element, state.wantImage, playerTime)
     } catch (error) { fail(value, error) }
     finally { value.polling = false }
   }
 
   const start = async (requested: Source, media?: { url?: string; objectUrl?: string; allowedHost?: string }) => {
-    if (pausedRef.current || !inPhoneRef.current || capture.current || startingCapture.current) {
+    if (!capability || !share || pausedRef.current || !inPhoneRef.current || capture.current || startingCapture.current) {
       if (media?.objectUrl) URL.revokeObjectURL(media.objectUrl)
       return
     }
@@ -301,39 +336,22 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
       }
       if (canceled() || !video.current) return
       const element = video.current
-      token = (await post<{ token: string }>('/start', { source: selected, allowedHost: media?.allowedHost })).token
+      const grant = await post<{ token: string; deadline: number }>('/start', {
+        source: selected, allowedHost: media?.allowedHost, route: capability.route, registration: capability.registration,
+        shareWithModel: true, remember,
+      })
+      token = grant.token
       if (canceled()) return
-      const worker = new Worker(apiPath + '/assets/detector.js')
-      setStatus('正在加载本机视觉识别。')
-      value = { token, source: selected, stream, media: media?.url, objectUrl: media?.objectUrl, allowedHost: media?.allowedHost, worker,
-        tab, controller, ready: false, seq: 0 }
+      if (stream && !stream.getVideoTracks().some(track => track.readyState === 'live')) throw new Error('视觉共享已结束。')
+      value = { token, source: selected, stream, media: media?.url, objectUrl: media?.objectUrl, allowedHost: media?.allowedHost,
+        tab, controller, seq: 0 }
       capture.current = value
       const owned = value
-      worker.onerror = () => fail(owned, new Error('无法启动本机视觉识别。'))
-      worker.onmessage = event => {
-        if (capture.current !== owned) return
-        const result = event.data as { type: 'ready' | 'error' | 'result'; error?: string; detections?: Detection[] }
-        if (result.type === 'ready') {
-          owned.ready = true
-          setStatus(isAuthorizedVideo(selected) || selected === 'tab-video'
-            ? '视频已授权，由精神选择何时播放。' : '本机实时物体识别已开启。')
-          return
-        }
-        if (result.type === 'error') return fail(owned, result.error ?? '本机识别失败。')
-        const frame = owned.pendingFrame
-        owned.pendingFrame = undefined
-        if (!frame || Date.now() - frame.capturedAt > 3900) return
-        owned.sending = true
-        void post<{ accepted: boolean }>('/frame', { token: owned.token, seq: ++owned.seq, ...frame, detections: result.detections },
-          { signal: owned.controller.signal }).then(({ accepted }) => {
-          if (accepted && capture.current === owned) {
-            owned.lastCapturedAt = frame.capturedAt
-            setCanSend(true)
-            setLabels([...new Set((result.detections ?? []).map(item => item.label))])
-          }
-        }).catch(error => fail(owned, error)).finally(() => { owned.sending = false })
-      }
-      worker.postMessage({ type: 'init' })
+      owned.deadlineTimer = window.setTimeout(() => {
+        if (capture.current === owned) { end(); setStatus('本次视觉授权到期，已停止。') }
+      }, Math.max(0, grant.deadline - Date.now()))
+      setStatus(isAuthorizedVideo(selected) || selected === 'tab-video'
+        ? '视频已授权，由精神选择何时播放。' : '已授权共享。')
       for (const track of stream?.getVideoTracks() ?? []) {
         track.addEventListener('ended', () => { if (capture.current === owned) { end(); setStatus('视觉共享已结束。') } }, { once: true })
       }
@@ -366,16 +384,8 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
       || Date.now() - value.lastCapturedAt > 3900 || element.readyState < 2) return setStatus('暂时没有新画面可发送。')
     const capturedAt = Date.now()
     try {
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.min(800, element.videoWidth)
-      canvas.height = Math.round(element.videoHeight * canvas.width / element.videoWidth)
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('浏览器无法读取这帧画面。')
-      context.drawImage(element, 0, 0, canvas.width, canvas.height)
-      const jpeg = canvas.toDataURL('image/jpeg', 0.77)
-      const data = jpeg.slice('data:image/jpeg;base64,'.length)
-      if (!jpeg.startsWith('data:image/jpeg;base64,') || !data) throw new Error('浏览器无法编码当前画面。')
-      await post('/image', { token: value.token, requestId: crypto.randomUUID(), capturedAt, data },
+      await post('/image', { token: value.token, requestId: crypto.randomUUID(), commandId: value.command?.id,
+        capturedAt, data: jpeg(element, 800) },
         { signal: value.controller.signal })
       if (capture.current === value) setStatus('当前画面已发送到精神主会话。')
     } catch (error) {
@@ -389,30 +399,41 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
       aria-controls={panelId} aria-expanded={open} onClick={onToggle}><MediaIcon name="camera" /></button>}
     <div id={panelId} hidden={!open} className="spirit-vision-controls">
       {inPhone && !source && <fieldset disabled={paused || starting}>
-        <legend>本机视觉</legend>
-        <p>开启后，浏览器在本机识别物体。精神可以读取识别标签和位置。单独发送画面会把该帧存入主会话，并交给当前模型。</p>
-        <button type="button" onClick={() => void start('camera')}>开启摄像头</button>
-        <button type="button" onClick={() => void start('screen')}>共享屏幕</button>
-        <button type="button" onClick={() => void start('video-tab')}>共享正在用的浏览器标签页</button>
-        <label>授权精神观看本地视频 <input aria-label="授权精神观看本地视频" type="file" accept="video/*" onChange={event => {
-          const file = event.currentTarget.files?.[0]
-          event.currentTarget.value = ''
-          if (file) { const url = URL.createObjectURL(file); void start('video', { url, objectUrl: url }) }
-        }} /></label>
-        <label>HTTPS 视频直链<input type="url" value={remote} onChange={event => setRemote(event.target.value)} /></label>
-        <button type="button" disabled={!remote.trim()} onClick={() => {
-          try { void start('video', { url: remoteVideo(remote) }) }
-          catch (error) { setStatus(error instanceof Error ? error.message : String(error)) }
-        }}>授权精神观看网络视频</button>
-        <label>允许自行选片的 HTTPS 域名<input value={libraryHost} onChange={event => setLibraryHost(event.target.value)} /></label>
-        <button type="button" onClick={() => {
-          try { void start('video-library', { allowedHost: videoHost(libraryHost) }) }
-          catch (error) { setStatus(error instanceof Error ? error.message : String(error)) }
-        }}>授权精神从此域名选片</button>
+        <legend>主会话原生视觉</legend>
+        {!capability && <p role="status">{unavailable || '正在核对当前模型的图像能力。'}</p>}
+        {capability && <>
+          <p>当前模型 {capability.route.provider} / {capability.route.model} 声明支持图像输入。是否能返回判断，以实际请求为准。</p>
+          <p>最长 5 分钟，每 6 秒最多发起一次自动请求，每次最多 2 帧，可能计费。宿主附件库会保存采样图片，服务商也可能留存。主会话可读取判断并留在会话历史中。</p>
+          <label style={{ display: 'flex' }}><input type="checkbox" checked={share} onChange={event => setShare(event.target.checked)} />允许将所选画面连续发送给上述模型</label>
+          {capability.canRemember && <label style={{ display: 'flex' }}><input type="checkbox" checked={remember} onChange={event => setRemember(event.target.checked)} />允许将模型判断留作经验</label>}
+        </>}
+        <fieldset disabled={!share || !capability}>
+          <button type="button" onClick={() => void start('camera')}>开启摄像头</button>
+          <button type="button" onClick={() => void start('screen')}>共享屏幕</button>
+          <button type="button" onClick={() => void start('video-tab')}>共享正在用的浏览器标签页</button>
+          <label>授权精神观看本地视频 <input aria-label="授权精神观看本地视频" type="file" accept="video/*" onChange={event => {
+            const file = event.currentTarget.files?.[0]
+            event.currentTarget.value = ''
+            if (file) { const url = URL.createObjectURL(file); void start('video', { url, objectUrl: url }) }
+          }} /></label>
+          <label>HTTPS 视频直链<input type="url" value={remote} onChange={event => setRemote(event.target.value)} /></label>
+          <button type="button" disabled={!remote.trim()} onClick={() => {
+            try { void start('video', { url: remoteVideo(remote) }) }
+            catch (error) { setStatus(error instanceof Error ? error.message : String(error)) }
+          }}>授权精神观看网络视频</button>
+          <label>允许自行选片的 HTTPS 域名<input value={libraryHost} onChange={event => setLibraryHost(event.target.value)} /></label>
+          <button type="button" onClick={() => {
+            try { void start('video-library', { allowedHost: videoHost(libraryHost) }) }
+            catch (error) { setStatus(error instanceof Error ? error.message : String(error)) }
+          }}>授权精神从此域名选片</button>
+        </fieldset>
+        <p>缩小或离开通话时释放摄像头和屏幕共享。单独授权的本地视频、网络视频和选片域名仍可使用，点“停止视觉”可撤回。</p>
         <p>网页视频需允许跨域读取，网络短片上限 25 MiB。已登录的网页可共享画面。若要让精神控制网页播放器，先在 Harness 和该网页分别点击已安装的配套扩展图标，再共享该标签页。</p>
       </fieldset>}
+      {inPhone && starting && <button type="button" onClick={() => { end(); setStatus('已取消视觉共享。') }}>取消开启</button>}
       {inPhone && source && <div>
         <button type="button" onClick={() => { end(); setStatus('视觉共享已结束。') }}>停止视觉</button>
+        <p>共享给 {capability?.route.provider} / {capability?.route.model}。单独发送会把图片写入主会话，可能随历史交给后续模型。</p>
         <button type="button" disabled={!canSend || paused} onClick={() => void send()}>发送当前画面</button>
       </div>}
       <video ref={video} hidden={!source || isAuthorizedVideo(source) && !watching} muted playsInline aria-label="视觉预览"
@@ -425,7 +446,9 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
             void playbackEnded(value, true)
           }
         }} />
-      {inPhone && labels.length > 0 && <p>当前识别 {labels.join('、')}</p>}
+      {inPhone && pending && <p>正在请求模型判断。</p>}
+      {inPhone && reading && <p>模型判断（采样于 {new Date(reading.capturedAt).toLocaleTimeString()}） {reading.summary}</p>}
+      {inPhone && archiveError && <p role="alert">有视觉判断未能留作经验。</p>}
       {inPhone && status && <p role="status">{status}</p>}
     </div>
   </div>

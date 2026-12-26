@@ -5,6 +5,7 @@ import { constants, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdi
 import { dirname, isAbsolute, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
+import { sourceBudget } from '../scripts/activation-protocol.mjs'
 
 const prose = z.string().trim().min(1).max(16000)
 const targetId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/)
@@ -168,8 +169,8 @@ export class SelfChangeBook {
     mkdirSync(options.stateDir, { recursive: true, mode: 0o700 })
     this.directory = join(realpathSync(options.stateDir), 'self-changes')
     mkdirSync(this.directory, { recursive: true, mode: 0o700 }); checkedRoot(this.directory)
-    this.maxFiles = options.maxFiles ?? 20_000
-    this.maxBytes = options.maxBytes ?? 128 * 1024 * 1024
+    this.maxFiles = options.maxFiles ?? sourceBudget.maxFiles
+    this.maxBytes = options.maxBytes ?? sourceBudget.maxBytes
     this.targetByteDefaults = new Map(options.maxBytes === undefined ? Object.entries(options.defaultMaxBytesByTarget ?? {}) : [])
     this.targets = options.targets.map(target => {
       targetId.parse(target.id)

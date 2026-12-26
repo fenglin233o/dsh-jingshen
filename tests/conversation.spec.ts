@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { Store } from '../upstream/src/app/store.ts'
-import { Conversation } from '../src/conversation.ts'
+import { Conversation, ExpressionInput } from '../src/conversation.ts'
+import { expressionLimit, expressionReplayMs } from '../src/expression-protocol.ts'
 
 const cleanup: (() => void)[] = []
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close() })
@@ -73,15 +74,16 @@ describe('精神主聊天', () => {
 
   it('真实工具和媒体活动只在实际生命周期显示，表情与有限休息保持独立', () => {
     const { chat, advance } = fixture()
-    expect(chat.presence('running', 3, false)).toEqual({ activity: { kind: 'idle' } })
+    expect(chat.presence('running', 3, false)).toEqual({ activity: { kind: 'idle' }, expressions: { mainId: 'main', revision: 3, cursor: 0, events: [] } })
     const rest = chat.rest({ kind: 'sleep', minutes: 1 }, source('sleep'), 3)
-    chat.express({ kind: 'wave' }, source('expression', 'project'), 3)
+    const gesture = chat.express({ kind: 'wave' }, source('expression', 'project'), 3)
     expect(chat.presence('running', 3, false)).toMatchObject({ activity: { kind: 'sleep' }, expression: { kind: 'wave' } })
     expect(chat.presence('paused', 4, false)).toEqual({ activity: { kind: 'paused' } })
     expect(chat.resting(4)).toBe(false)
     advance(8_001)
     const stopWork = chat.beginWork('project', '研究记录')
-    expect(chat.presence('running', 3, false)).toEqual({ activity: { kind: 'working', sessionId: 'project', label: '研究记录' } })
+    expect(chat.presence('running', 3, false)).toEqual({ activity: { kind: 'working', sessionId: 'project', label: '研究记录' },
+      expressions: { mainId: 'main', revision: 3, cursor: 1, events: [gesture] } })
     const stopMedia = chat.beginMedia({ kind: 'audio', state: 'playing', id: 'real-playback' })
     expect(chat.presence('running', 3, false)).toMatchObject({ activity: { kind: 'phone', media: { id: 'real-playback' } } })
     stopMedia(); stopWork()
@@ -93,5 +95,54 @@ describe('精神主聊天', () => {
     expect(chat.resting(3)).toBe(true)
     chat.wake()
     expect(chat.resting(3)).toBe(false)
+  })
+
+  it('表情按已提交的调用独立排序，进程重新打开后可重放，幂等重试不会产生新动作', () => {
+    const { store, chat, advance } = fixture()
+    const update = vi.fn()
+    const unsubscribe = chat.onExpressions(update)
+    expect(() => store.atomic(() => {
+      chat.express({ kind: 'smile' }, source('rolled-back'), 1)
+      throw new Error('rollback')
+    })).toThrow('rollback')
+    expect(update).not.toHaveBeenCalled()
+    const first = chat.express({ kind: 'wave' }, source('a'), 1)
+    expect(chat.express({ kind: 'wave' }, source('a'), 1)).toEqual(first)
+    expect(() => chat.express({ kind: 'sad' }, source('a'), 1)).toThrow()
+    expect(ExpressionInput.safeParse({ kind: 'video' }).success).toBe(false)
+    expect(ExpressionInput.safeParse({ kind: 'wave', activity: 'video' }).success).toBe(false)
+    const second = chat.express({ kind: 'wave' }, source('a', 'worker'), 1)
+    const third = chat.express({ kind: 'wink' }, source('b'), 1)
+    expect(update).toHaveBeenCalledTimes(3)
+    const id = chat.expressions(1).events[0]!.id
+    const report = { mode: 'motion', surface: 'launcher', visibleMs: 2073 } as const
+    expect(chat.confirmExpression(1, id, report)).toBe(false)
+    advance(12_000)
+    const restored = new Conversation(store, 'main', () => epoch + 12_000)
+    expect(restored.expressions(1)).toEqual({ mainId: 'main', revision: 1, cursor: 3, events: [first, second, third] })
+    expect(restored.expressions(2).events).toEqual([])
+    expect(new Conversation(store, 'elsewhere', () => epoch).expressions(1).events).toEqual([])
+    expect(chat.confirmExpression(2, id, report)).toBe(false)
+    expect(chat.confirmExpression(1, id, { ...report, visibleMs: 10 })).toBe(false)
+    expect(chat.confirmExpression(1, id, report)).toBe(true)
+    expect(chat.confirmExpression(1, id, { ...report, surface: 'call' })).toBe(true)
+    expect(restored.expressions(1).events[0]?.playback).toMatchObject(report)
+    expect(restored.expressions(1).events).toHaveLength(3)
+    chat.clearTransient()
+    expect(update).toHaveBeenLastCalledWith(true)
+    unsubscribe()
+    advance(expressionReplayMs)
+    expect(chat.expressions(1).events).toEqual([])
+  })
+
+  it('队列满时明确拒绝多余动作，neutral 可取消剩余动作且旧调用不能将其复活', () => {
+    const { chat } = fixture()
+    for (let i = 0; i < expressionLimit; i++) chat.express({ kind: 'nod' }, source(String(i)), 7)
+    expect(() => chat.express({ kind: 'wink' }, source('overflow'), 7)).toThrow('未入队')
+    const reset = chat.express({ kind: 'neutral' }, source('reset'), 7)
+    chat.express({ kind: 'nod' }, source('0'), 7)
+    const fresh = chat.express({ kind: 'heart' }, source('new'), 7)
+    expect(chat.expressions(7).events).toEqual([reset, fresh])
+    expect(chat.presence('stopped', 7, false).expressions).toBeUndefined()
   })
 })

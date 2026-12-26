@@ -1,16 +1,16 @@
 # 精神 · dsh-jingshen
 
-**精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。**0.4.6 适配 Harness 0.2.2-rc.5，要求 Node.js 24.9 或更高版本。** [下载 0.4.6 安装包](https://github.com/fenglin233o/dsh-jingshen/releases/download/v0.4.6/dsh-jingshen-0.4.6.tgz) · [发行说明与可选资产](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.4.6)
+**精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。**0.5.0 适配 Harness 0.3.0-rc.5。** 使用 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。[下载安装包](https://github.com/fenglin233o/dsh-jingshen/releases/download/v0.5.0/dsh-jingshen-0.5.0.tgz) · [更新说明](marketplace/release-notes.md) · [验收范围](docs/ACCEPTANCE.md)。已有实例请先读[双层升级与独立恢复](docs/EVOLUTION.md)。
 
-比如你和小肥鱼商量周末去湖边，隔天又决定去书店。它可以把原来的安排改掉，在另一段会话里继续做这件事。支撑这种接续的是各会话共同使用的工作状态。主会话压缩后，已经取消的工作仍保持取消。
+**0.5.0 重建了跨会话记忆。** 比如小肥鱼先前记下“善本可外借”，据此又记下“可以办理外借手续”。你在管理面板把前提纠正为“限馆内阅览”，下次问办理手续时，旧结论就会标明依据已改变。还能查到当初为什么那么说。没有依赖外借资格的馆藏目录照常可用。[判断怎样形成、受限和失效](docs/MEMORY.md)
 
-- **跟它聊天或打电话。** 主会话里的每条发言都经过精神决定后才交付。接通电话可以随时插话，当场说普通话、英语或一句中英混合的话，随包模型会在本机转写。默认用 Breeze 的「大肥鱼（迷糊版）」读出它发给你的话。[通话与连续视觉](docs/MEDIA.md)
+- **跟它聊天或打电话。** 先看清通话界面显示的接收方，再决定是否开麦。选择 GPT-6.3 Astra 的官方 API 路由时，音频直接交给所选模型。选择 DeepSeek 时，使用宿主官方云端转写服务。朗读只用 Breeze。可单独授权模型查看连续画面。[语音和视觉设置](docs/MEDIA.md)
 - **让它参与项目。** 它可以借助工作会话、智能体团队和子代理推进事情。它在其他会话中参与发布时，回复旁会显示“精神”。[架构与会话协作](docs/ARCHITECTURE.md)
 - **决定它可以做什么。** 你可以要求敏感操作先询问，或授予完全访问，也可以暂停、恢复和停止活动。它能提出并实施源码改动，分别记录验证、应用、运行加载和后续效果。[实现与验证](docs/IMPLEMENTATION.md)
 
 设计取自《精神现象学》。模型、语言、工具和历史是起点，插件在具体经验里形成并修订判断。空闲给它重新考虑的机会，它可以发起一件事，也可以安静一会儿。[设计依据](docs/PHENOMENOLOGY.md)
 
-0.4.6 的验收记录列出本次实际运行的宿主、平台、模型和语音条件。此前的真实 Breeze 合成结果归档在 0.4.3。[本版验证记录](docs/verification.json) · [0.4.3 验证档案](docs/verification-0.4.3.json)
+在 0.5 中，一次查资料的经历可以改变下次调用工具的顺序、带入哪些依据，或改变一次源码改造需要通过的检查。可以在面板撤回这些做法。模型仍根据眼前对象选择是否使用，每个实际动作都由宿主按当前权限处理。[经验怎样生效](docs/FORMATION.md) · [实际验收](docs/ACCEPTANCE.md) · [0.4.6 档案](docs/verification-0.4.6.json)
 
 ![打开小肥鱼后的精神通讯窗](media/screenshots/main.png)
 
@@ -19,7 +19,11 @@
 Harness 中配置模型账户；安装包不包含任何模型密钥。
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.2-rc.5
+# 以下仅用于独立新环境
+npm install --prefix "$PWD/test-host" --save-exact @deepseek-ai/dsh@0.3.0-rc.5
+export PATH="$PWD/test-host/node_modules/.bin:$PATH"
+export DSH_HOME="$PWD/test-home"
+export JINGSHEN_STATE_DIR="$PWD/test-state"
 
 # 仅在创建一个全新的 profile 时执行：
 dsh --profile jingshen --from-default-profile web --dump-config
@@ -29,7 +33,7 @@ dsh --profile jingshen --from-default-profile web --dump-config
 
 ### 建议：使用独立源码目录
 
-在 0.4.6 源码目录中构建并安装到自己的 profile。以下命令在该目录运行。
+另开一个与 test-host、test-home、test-state 平级的 0.5.0 源码目录，在同一终端进入该目录构建并安装到自己的 profile。以下命令在该目录运行。
 
 ```sh
 npm ci
@@ -40,7 +44,7 @@ dsh plugin --profile jingshen add "link:$PWD"
 这种方式让它改造的是你单独放置的源码与构建产物。启动独立监督进程：
 
 ```sh
-node scripts/run.mjs --state-dir /绝对路径/jingshen-state -- dsh --profile jingshen --no-open
+node scripts/run.mjs --state-dir "$JINGSHEN_STATE_DIR" -- dsh --profile jingshen --no-open
 ```
 
 最后的 `--` 后是你确定的 Harness 启动命令。启动器会将 `JINGSHEN_STATE_DIR` 传给插件；插件设置中不要再覆盖成不同目录。状态目录必须放在源码目录外。Windows 下可将末尾命令写为 `node C:\绝对路径\dsh\lib\bin.js --profile jingshen --no-open`，避免以不可直接执行的 `.cmd` 作为子进程程序。
@@ -49,37 +53,45 @@ node scripts/run.mjs --state-dir /绝对路径/jingshen-state -- dsh --profile j
 
 ### 安装已构建的包
 
+从 [GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.0) 下载 `dsh-jingshen-0.5.0.tgz`，对照附件中的 SHA-256。已完成上面的源码安装时可略过这一步。
+
 ```sh
-dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.4.6.tgz
+dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.0.tgz
 dsh --profile jingshen --no-open
 ```
 
 此方式可直接使用会话、主动意向、工具、记忆与改动功能。没有独立启动器时，需要进程重启的激活会明确返回 `restart-required`。插件内修改可以通过原生 Plugin Manager 触发重新加载；是否成功以宿主回执为准。需要长期修改源码时，建议使用上面的独立目录安装方式，避免修改包管理器的缓存副本。
 
-### 从上一版升级
+### 从已有实例升级
 
-沿用已有 profile。先停止旧进程，备份插件的 `stateDir` 和 Harness 会话数据。0.3.0 至 0.4.5 用户沿用 rc.5，0.2.0 用户先把宿主升级到 rc.5，再安装 0.4.6。以下示例中的 `jingshen` 请换成你原来的 profile 名。
-
-```sh
-dsh plugin --profile jingshen remove dsh-jingshen
-dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.4.6.tgz
-```
-
-新安装的默认状态目录为 `~/.local/share/dsh-jingshen/`。升级会沿用已有默认目录。继续使用原先的 `stateDir`，即可接回原来的主会话和 SQLite 记录。升级时会识别历史预设。插件管理器中应只有一个“精神”，包名和当前预设标识均为 `dsh-jingshen`。
+保留旧的宿主、插件、完整 `DSH_HOME` 和 `stateDir`，准备官方旧基线和新版本副本。在同一机器的独立目录[演练升级](docs/EVOLUTION.md)，检查新旧入口、个人改造、模型配置、会话和已撤回事项。需要重建的功能和未决冲突会阻止自动切换。不要直接覆盖安装目录或在旧 profile 上重新创建默认配置。
 
 ## 使用
 
-点击画幅上的小肥鱼，从右上角选择主会话模型，再在底部输入框发送消息。缩小窗口后，工作可以继续，新到达的发言计入未读。右上角的管理按钮打开事务、权限、暂停、恢复和记录。点右上角电话进入通话，小肥鱼在中央放大。摄像头与屏幕共享从通话里的视觉按钮开启。开麦后会显示“等你开口”，检测到持续人声才显示“正在聆听”。说完稍停，可以看到“刚听到”的转写；环境嘈杂时，可以在语音选项调高开口阈值。
+点击画幅上的小肥鱼，从右上角选择主会话模型，再在底部输入框发送消息。缩小窗口后，工作可以继续，新到达的发言计入未读。右上角的管理按钮打开事务、权限、暂停、恢复和记录。点右上角电话进入通话，小肥鱼在中央放大。摄像头与屏幕共享从通话里的视觉按钮开启。仅在模型支持图像且你授权时才会向当前模型服务发送采样帧。宿主可保留图像附件，外部服务可能收费。开麦后会显示“等你开口”，检测到持续人声才显示“正在聆听”。说完稍停，可以看到“刚听到”的转写；环境嘈杂时，可以在语音选项调高开口阈值。
 
 本人发来的消息和空闲唤醒，都可以形成零条、一条或多条公开发言。精神可以一次讲完整件事。它选择继续时，先交付这一条，再在新的模型步骤里结合已交付内容决定要不要做事、另发一条或停下。普通草稿由同一模型复核，模型可采纳、修订、等待或保持安静。在你开的项目、你请它开的会话、它自己创建的工作会话中，只要精神参与，该次发布同样经过它。参与委派的本地原生子代理和团队成员保留各自的会话身份与消息来源。原生聊天的每条已中介答复旁显示“精神”，可以按原生消息编号查到公开决定。专用通讯窗只展示实际交付的消息和你发的话。
 
-工作时小肥鱼抱着笔记本打字。已授权的视频真正播放时才会出现玩手机的动作。它还可以自行做表情或收起表情。在完全访问下，空闲时也可以选择告诉你一件事，或自行行动而不通知。开启语音、调整音色、共享视频和连接已登录标签页的步骤见 [通话与视觉](docs/MEDIA.md)。
+工作时小肥鱼抱着笔记本打字。已授权的视频真正播放时才会出现玩手机的动作。[社交表情](docs/EXPRESSIONS.md)可以在工作或通话中独立播放。入队后还要等到浏览器实际可见，才能取得播放回执。在完全访问下，空闲时也可以选择告诉你一件事，或自行行动而不通知。开启语音、选择字幕、共享视频和连接已登录标签页的步骤见 [通话与视觉](docs/MEDIA.md)。
 
-点电话接通后就能说普通话、英语，也可以在一句话里切换。电话会显示刚听到的原话，精神可以用中文、英语或两者混合回答。朗读默认使用 Breeze 云端的「大肥鱼（迷糊版）」。点通讯窗右上角的电话图标，打开右上角语音选项，点击“配置 Breeze 密钥”，通过 Harness 凭据保存专用的 `BREEZE_API_KEY`。只有通话接通后，已交付的发言正文才会发往 Breeze 进行语音合成。文字聊天无需这把密钥。你也可以选择设备朗读，浏览器会依文字自动切换已安装的中英文声线。原先显式配置的语音服务及可选的本机 PrimeTTS 声线仍可使用。[通话、凭据与费用](docs/MEDIA.md) · [迷糊版官方试听](https://breezeblue.ai/zh/voice-library/dafeiyu-dreamy-girl-voice-v8yud7hz7c9q2)
+### 选择通话和画面接收方
+
+| 主会话选择 | 语音输入 | 视觉 |
+| --- | --- | --- |
+| DeepSeek 官方 API 或账号 | 在 Harness 启用「语音输入」并选用已就绪的 DeepSeek 云端服务。只返回转写文字 | 需所选模型明确支持图像，例如 `deepseek-flash` |
+| OpenAI 官方 API 的 `gpt-6.3-astra` | 用所选模型的 Responses 音频输入，分别显示转写和声音观察 | 当前模型接收一帧或相邻两帧 |
+| 其他官方 OpenAI GPT 路由 | 只有明确点击「同意独立转写并开麦」才使用 `gpt-transcribe`。不提供该主模型的声音判断 | 仍检查当前模型和实际地址 |
+| 其他渠道、未知地址或缺少凭据 | 显示不可用。Codex 登录不提供本插件音频 API 密钥 | 仅允许可核实的云端图像路由 |
+
+通话时可以关麦、打断朗读、挂断。换模型后请重新检查和授权。视频使用已授权的采样画面，不上传整段视频或其音轨。传给云端的画面、录音及朗读文字可能计费，停止只能中止后续传送。转写会进入主会话，可能有误。
+
+如需朗读，在电话右上角的「语音选项」保存专用的 `BREEZE_API_KEY`，选择 Breeze 的「大肥鱼（迷糊版）」。只有接通后已交付的回复文字才会送往 Breeze。也可选择「仅字幕」。文本聊天无需麦克风、Breeze 或语音插件。[通话、凭据与费用](docs/MEDIA.md) · [官方试听](https://breezeblue.ai/zh/voice-library/dafeiyu-dreamy-girl-voice-v8yud7hz7c9q2)
+
+本版移除了随包识别和合成模型、本地推理运行时、设备朗读和旧语音服务器选项。旧 `JINGSHEN_ASR_*`、`SPIRIT_ASR_*`、`JINGSHEN_TTS_*`、`SPIRIT_TTS_*` 配置不再生效。不要把旧语音资产包覆盖到新目录。已安装的其他宿主插件、用户缓存和独立恢复副本保持原状。
 
 面板提供两种真实权限模式：
 
-- **敏感操作询问**：默认模式，对应 Harness 的 `workspace-write` 权限；跨会话写操作和源码改动另经原生确认，原生文件与命令工具继续执行自己的权限检查。
+- **敏感操作询问**：默认模式，对应 Harness 的 `workspace-write` 权限；形成和使用做法、跨会话写操作和源码改动另经原生确认，原生文件与命令工具继续执行自己的权限检查。
 - **完全访问**：对应 `danger-full-access`，让精神在宿主与当前系统账户能够提供的范围内使用工具、改动自身和配置的 Harness 源码。
 
 主会话需要批准一项操作时，小肥鱼的通讯窗会显示宿主正在等待的请求。点击“允许一次”只放行这一次，点击“拒绝”会结束这次请求。缩小窗口后，鱼身边会提示待处理项；通话中也可直接处理。暂停会撤回尚未决定的请求。
@@ -87,6 +99,8 @@ dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.4.6.tgz
 权限变更要等待服务器返回已生效。失败或会话权限不一致会显示出来；不以按钮外观代替实际授权。这里的完全访问不创造操作系统管理员权限、模型服务权限或其他账户授权；同一身份拥有源码和文件写权限，也意味着这些应用层控制不是防篡改的隔离边界。
 
 **暂停**保留待处理事务和意向并停止当前活动；**停止**撤回当前活动，已停止的事务不会因恢复按钮而自动复活。任务可以单独停止。记忆可接纳、拒绝、纠正或遗忘；模型自行形成的工作记忆保留模型来源，不会显示成本人已经确认。
+
+管理面板可按名称、内容和来源查看记录。检验遇到反例时，能区分已核实的条件、尚未解决的冲突和受影响的判断。检验需要事先给出判据，依赖关系也需要在形成判断时明确。是否确认、现在能否沿用和是否获准行动分别处理。遗忘不会清除原对话、独立任务、备份或已经送达外部服务的内容。
 
 暂停期间直接发送到原生会话的新消息会被阻止启动推理，并保留宿主的阻止记录；恢复不会自动重放这条消息，需要你重新发送或继续。
 
@@ -100,7 +114,7 @@ dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.4.6.tgz
 
 ### 团队与子代理
 
-需要委派时，精神可以使用宿主的 `subagent` 从新上下文开始工作，或用 `subagent_fork` 带上已完成的轮次。子代理的消息和结果保留实际发送者。收到结果的精神会话可以采用、质疑、修订或搁置其中的判断。根会话启用官方“智能体团队”后，同一棵树还可共享任务板。成员共用检出目录，跨成员并行改动同一文件时要协调。根的团队开关、团队任务的认领、精神的持续意向分别由各自的状态管理。[rc.5 团队说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/team/agent-team/README.zh.md)
+需要委派时，精神可以使用宿主的 `subagent` 从新上下文开始工作，或用 `subagent_fork` 带上已完成的轮次。子代理的消息和结果保留实际发送者。收到结果的精神会话可以采用、质疑、修订或搁置其中的判断。根会话启用官方“智能体团队”后，同一棵树还可共享任务板。成员共用检出目录，跨成员并行改动同一文件时要协调。根的团队开关、团队任务的认领、精神的持续意向分别由各自的状态管理。[rc.5 团队说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.5/packages/team/agent-team/README.zh.md)
 
 持续活动需要已配置的模型、运行中的 Harness 和相应调用资源。记忆、技能、工具和实现可以学习与修改；这不等于直接训练所用 API 模型的权重。
 

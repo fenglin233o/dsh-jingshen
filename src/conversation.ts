@@ -3,12 +3,15 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
 import type { Store } from '../upstream/src/app/store.ts'
 import type { TurnReference } from './continuity.ts'
+import { choreography, expressionKinds, expressionLimit, expressionReplayMs,
+  type ExpressionEvent, type ExpressionFeed, type ExpressionKind, type Playback } from './expression-protocol.ts'
 
 const Tone = z.enum(['neutral', 'warm', 'serious', 'gentle', 'playful'])
 const PublicText = z.string().min(1).max(8000).refine(value => !!value.trim(), '需要可见正文')
 export const ChatInput = z.object({ requestId: z.string().trim().min(1).max(200), text: PublicText }).strict()
 export const SayInput = z.object({ text: PublicText, tone: Tone.optional() }).strict()
-export const ExpressionInput = z.object({ kind: z.enum(['smile', 'wave', 'thoughtful', 'excited', 'sad', 'neutral']) }).strict()
+export const ExpressionInput = z.object({ kind: z.enum(expressionKinds)
+  .describe(expressionKinds.map(kind => `${kind}=${choreography[kind][0]}`).join('，')) }).strict()
 export const RestInput = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('wake') }).strict(),
   z.object({ kind: z.enum(['sleep', 'idle']), minutes: z.number().int().min(1).max(1440) }).strict(),
@@ -16,7 +19,7 @@ export const RestInput = z.discriminatedUnion('kind', [
 
 export type ChatSubmission = z.infer<typeof ChatInput>
 type Tone = z.infer<typeof Tone>
-type Expression = { kind: z.infer<typeof ExpressionInput>['kind']; until: string; sessionId: string }
+type Expression = Pick<ExpressionEvent, 'kind' | 'until' | 'sessionId'>
 type Rest = { kind: 'sleep' | 'idle'; until: string }
 type Media = { kind: 'audio' | 'video' | 'camera' | 'image'; state: 'playing' | 'observing'; id: string; title?: string }
 type Source = { kind: 'native'; sessionId: string; messageId: string; seq: number; turn?: number; historical?: true }
@@ -27,6 +30,7 @@ export interface ConversationMessage {
 export interface Presence {
   activity: { kind: 'idle' | 'thinking' | 'working' | 'phone' | 'observing' | 'sleep' | 'paused' | 'stopped'; sessionId?: string; label?: string; until?: string; media?: Media }
   expression?: Expression
+  expressions?: ExpressionFeed
 }
 type ReplyDelivery = { tone?: Tone }
 type InputRecord = ChatSubmission & { messageId: string; accepted: boolean }
@@ -40,6 +44,7 @@ const textOf = (content: readonly { type: string; text?: string }[], separator =
 /** One owner inbox across UI and speech. The closed native log supplies delivery and authorship. */
 export class Conversation {
   private readonly listeners = new Set<(message: ConversationMessage) => void>()
+  private readonly expressionListeners = new Set<(reset: boolean) => void>()
   private readonly work = new Map<object, { sessionId: string; label: string }>()
   private readonly media = new Map<object, Media>()
 
@@ -56,6 +61,10 @@ export class Conversation {
       );
       CREATE TABLE IF NOT EXISTS spirit_chat_action (id TEXT PRIMARY KEY, input TEXT NOT NULL, result TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS spirit_chat_presence (key TEXT PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS spirit_chat_expression (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, main_id TEXT NOT NULL,
+        revision INTEGER NOT NULL, issued INTEGER NOT NULL, kind TEXT NOT NULL, session_id TEXT NOT NULL, playback TEXT
+      );
     `)
   }
 
@@ -145,12 +154,54 @@ export class Conversation {
     return () => this.listeners.delete(listener)
   }
 
-  express(input: z.infer<typeof ExpressionInput>, source: TurnReference, revision: number): Expression {
+  express(raw: z.infer<typeof ExpressionInput>, source: TurnReference, revision: number): Expression {
+    const input = ExpressionInput.parse(raw)
     return this.action('expression', input, source, () => {
-      const value = { ...input, sessionId: source.sessionId, until: iso(this.now() + 8000) }
+      const now = this.now(), db = this.store.db, id = callKey(source)
+      // This bounded replay window is separate from immutable tool history in spirit_chat_action.
+      db.prepare('DELETE FROM spirit_chat_expression WHERE main_id=? AND (revision<>? OR issued<=? OR ?=1)')
+        .run(this.mainId, revision, now - expressionReplayMs, Number(input.kind === 'neutral'))
+      if (Number(db.prepare('SELECT count(*) AS n FROM spirit_chat_expression WHERE main_id=?').get(this.mainId)?.n) >= expressionLimit) {
+        throw new Error('短时间内的表情过多，本次未入队。可稍后再试，或用 neutral 收起表情。')
+      }
+      const row = db.prepare('INSERT INTO spirit_chat_expression(id,main_id,revision,issued,kind,session_id) VALUES (?,?,?,?,?,?)')
+        .run(id, this.mainId, revision, now, input.kind, source.sessionId)
+      const value = { ...input, id, sequence: Number(row.lastInsertRowid), issuedAt: iso(now),
+        sessionId: source.sessionId, until: iso(now + 8000) }
       this.setPresence('expression', value, revision)
+      this.store.afterCommit(() => { for (const notify of this.expressionListeners) notify(false) })
       return value
     })
+  }
+
+  onExpressions(listener: (reset: boolean) => void): () => void {
+    this.expressionListeners.add(listener)
+    return () => this.expressionListeners.delete(listener)
+  }
+
+  expressions(revision: number): ExpressionFeed {
+    const rows = this.store.db.prepare('SELECT * FROM spirit_chat_expression WHERE main_id=? AND revision=? ORDER BY seq')
+      .all(this.mainId, revision)
+    const cutoff = this.now() - expressionReplayMs
+    return { mainId: this.mainId, revision, cursor: Number(rows.at(-1)?.seq ?? 0),
+      events: rows.filter(row => Number(row.issued) > cutoff).map(row => ({
+        id: String(row.id), sequence: Number(row.seq), kind: row.kind as ExpressionKind,
+        sessionId: String(row.session_id), issuedAt: iso(Number(row.issued)), until: iso(Number(row.issued) + 8000),
+        ...(row.playback ? { playback: JSON.parse(String(row.playback)) as ExpressionEvent['playback'] } : {}),
+      })) }
+  }
+
+  /** First visible client report, never a claim that a human saw the action. Other tabs still play it. */
+  confirmExpression(revision: number, id: string, playback: Playback): boolean {
+    const db = this.store.db
+    const row = db.prepare('SELECT kind,issued FROM spirit_chat_expression WHERE id=? AND main_id=? AND revision=?')
+      .get(id, this.mainId, revision)
+    if (!row || row.kind === 'neutral') return false
+    const duration = choreography[row.kind as ExpressionKind][1]
+    if (playback.visibleMs < duration || this.now() - Number(row.issued) < duration) return false
+    db.prepare('UPDATE spirit_chat_expression SET playback=? WHERE id=? AND playback IS NULL')
+      .run(JSON.stringify({ ...playback, receivedAt: iso(this.now()) }), id)
+    return true
   }
 
   rest(input: z.infer<typeof RestInput>, source: TurnReference, revision: number): Rest | null {
@@ -177,7 +228,11 @@ export class Conversation {
     return () => { this.media.delete(token) }
   }
 
-  clearTransient(): void { this.work.clear(); this.media.clear() }
+  clearTransient(): void {
+    this.work.clear()
+    this.media.clear()
+    for (const notify of this.expressionListeners) notify(true)
+  }
 
   presence(state: ChatState, revision: number, thinking: boolean, activeProject?: { sessionId: string; label: string }): Presence {
     if (state !== 'running') return { activity: { kind: state } }
@@ -185,7 +240,7 @@ export class Conversation {
     const rest = this.getPresence<Rest>('rest', revision), expression = this.getPresence<Expression>('expression', revision)
     const activity: Presence['activity'] = media ? { kind: 'phone', media } : work ? { kind: 'working', ...work }
       : thinking ? { kind: 'thinking', sessionId: this.mainId } : rest ? rest : { kind: 'idle' }
-    return { activity, ...(expression ? { expression } : {}) }
+    return { activity, ...(expression ? { expression } : {}), expressions: this.expressions(revision) }
   }
 
   private action<T>(name: string, input: object, source: TurnReference, perform: () => T): T {

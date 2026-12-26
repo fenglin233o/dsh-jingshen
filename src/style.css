@@ -14,7 +14,7 @@
 .spirit .spirit-prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 .spirit button { display: inline-flex; justify-content: center; align-items: center; gap: 5px; min-height: 34px; padding: 5px 11px; border: 1px solid var(--sp-line); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; }
 .spirit button:hover:not(:disabled) { background: var(--sp-hover); }
-.spirit button:focus-visible, .spirit input:focus-visible, .spirit summary:focus-visible, .spirit-tabpanel:focus-visible { outline: 2px solid var(--sp-brand); outline-offset: 3px; }
+.spirit button:focus-visible, .spirit input:focus-visible, .spirit textarea:focus-visible, .spirit summary:focus-visible, .spirit-tabpanel:focus-visible { outline: 2px solid var(--sp-brand); outline-offset: 3px; }
 .spirit button:disabled, .spirit fieldset:disabled { opacity: .5; cursor: default; }
 .spirit button.spirit-primary { background: var(--sp-brand); border-color: var(--sp-brand); color: var(--dsw-static-neutral-bluish-00, #fff); }
 .spirit button.spirit-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--sp-brand) 90%, var(--sp-text)); }
@@ -87,6 +87,22 @@
 .spirit-activation { border-left: 2px solid var(--sp-line); padding-left: 12px; margin: 14px 0; font-size: 13px; }
 .spirit-activation [role='alert'] { color: var(--sp-error); }
 .spirit-memory-text { margin: 10px 0 16px; font-size: 14px; }
+.spirit .spirit-memory-search, .spirit-memory-review textarea { display: block; width: 100%; min-width: 0; max-width: 100%; border: 1px solid var(--sp-line); border-radius: 8px; background: var(--sp-bg); color: var(--sp-text); padding: 8px 10px; font: inherit; }
+.spirit .spirit-memory-search { margin: 16px 0 0; }
+.spirit-memory-review { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--sp-line); }
+.spirit-memory-review label { min-width: 0; font-size: 13px; }
+.spirit-memory-review textarea { resize: vertical; margin-top: 5px; }
+.spirit-memory-review [role="alert"] { color: var(--sp-error); }
+.spirit-memory-history, .spirit-memory-links, .spirit-memory-cases { overflow-wrap: anywhere; font-size: 13px; }
+.spirit-memory-links { margin: 9px 0; }
+.spirit-memory-links button, .spirit-memory-history button { max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.spirit .spirit-memory-cases { list-style: none; padding: 0; margin: 14px 0; }
+.spirit-memory-cases li { margin: 6px 0; padding-left: 10px; border-left: 2px solid var(--sp-brand); }
+.spirit-memory-cases li:not([data-outcome="met"]) { border-left-color: var(--sp-warn); }
+.spirit-memory-cases strong { display: inline-block; margin-right: 10px; }
+.spirit-memory-cases li:not([data-outcome="met"]) strong { color: var(--sp-warn); }
+.spirit .spirit-memory-cases details { margin: 0; padding: 0; border: none; color: var(--sp-muted); }
+.spirit .spirit-memory-cases summary { font-size: 12px; }
 .spirit-empty { padding: 44px 12px; color: var(--sp-muted); max-width: 640px; }
 .spirit-empty h2 { color: var(--sp-text); }
 .spirit-empty-inline { padding: 20px 0; color: var(--sp-muted); font-size: 13px; }

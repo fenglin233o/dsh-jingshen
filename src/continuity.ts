@@ -166,6 +166,14 @@ export class Continuity {
         .run(event.seq, text, sessionId, startSeq, event.seq)
     }
   }
+  // Only this turn's direct input can supply a name here, never a receipt, a stale
+  // summary, or an external instruction. A name supplies no authorization.
+  subject(sessionId: string, startSeq: number | null): string {
+    if (startSeq === null) return ''
+    const row = this.store.db.prepare('SELECT owner_text FROM spirit_exchange WHERE session_id=? AND start_seq=? AND ended IS NULL')
+      .get(sessionId, startSeq)
+    return String(row?.owner_text ?? '')
+  }
   recent(limit: number, offset = 0) {
     return this.store.db.prepare(`SELECT session_id AS sessionId,start_seq AS startSeq,through_seq AS throughSeq,
       owner_text AS ownerExcerpt,answer AS assistantExcerpt,outcome FROM spirit_exchange WHERE ended IS NOT NULL

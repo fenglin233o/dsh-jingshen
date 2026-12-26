@@ -1,9 +1,10 @@
-/** Native, session-local operations for DeepSeek Harness 0.2.2-rc.5. */
+/** Native, session-local operations for DeepSeek Harness 0.3.0-rc.5. */
 import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection as AgentModelSelection } from '@deepseek-ai/dsh-agent'
-import type { ModelCatalog, ModelSelection, SessionEventsPage, SessionSummary } from '@deepseek-ai/dsh-api-session-controller'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller'
+import type { ModelSelection, SessionEventsPage, SessionSummary } from '@deepseek-ai/dsh-api-session-controller'
 import { boundContextSummary, freezeMessage, MessageId, ReasoningEffortId, type ContextFormed, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { AgentCancelCause, SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
@@ -29,7 +30,8 @@ declare module '@deepseek-ai/dsh-llm' {
 /** A narrow view of the actual native services, also usable by focused fakes. */
 export interface HarnessBridgeContext {
   agents: Pick<Context['agents'], 'get'>
-  sessionController: Pick<Context['sessionController'], 'resolveAgent' | 'list' | 'page' | 'search' | 'create' | 'rename' | 'modelCatalog'>
+  sessionController: Pick<Context['sessionController'], 'resolveAgent' | 'list' | 'page' | 'search' | 'create' | 'rename'>
+  modelController: Pick<Context['modelController'], 'catalog'>
   sessionPersistence: Pick<Context['sessionPersistence'], 'flush' | 'open'>
   workspaceRegistry: Pick<Context['workspaceRegistry'], 'resolveByPath' | 'create'>
   permissionPresets: Pick<Context['permissionPresets'], 'catalog' | 'resolve' | 'current' | 'set'>
@@ -297,6 +299,7 @@ export class HarnessBridge {
         const source = message.source
         if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined
         if (source.kind === 'runtime-context' || source.kind === 'model-selection'
+          || source.kind === 'agent-instructions' && source.form === 'instructions'
           || source.kind === 'time-context' && source.form === 'snapshot'
           || source.kind === 'skill-catalog' && source.form === 'catalog') continue
         if (source.kind !== 'user' || Object.prototype.hasOwnProperty.call(source, 'principal')) return undefined
@@ -316,7 +319,7 @@ export class HarnessBridge {
   /** Includes exact adapter-owned reasoning efforts and per-provider catalog failures. */
   async models(): Promise<ModelCatalog> {
     this.signal().throwIfAborted()
-    return this.ctx.sessionController.modelCatalog()
+    return this.ctx.modelController.catalog()
   }
 
   permissions() { return this.ctx.permissionPresets.catalog() }

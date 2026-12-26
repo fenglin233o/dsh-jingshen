@@ -98,6 +98,7 @@ export class SpiritControl {
 export function sensitiveSpiritCall(name: string, args: unknown): boolean {
   const action = args && typeof args === 'object' ? (args as { action?: unknown }).action : undefined
   if (name === 'jingshen_sessions') return ['create', 'post', 'model', 'stop'].includes(String(action))
+  if (name === 'jingshen_practice') return action === 'form' || action === 'use'
   if (name === 'jingshen_change') return ['begin', 'verify', 'apply', 'rollback', 'activate'].includes(String(action))
   return false
 }

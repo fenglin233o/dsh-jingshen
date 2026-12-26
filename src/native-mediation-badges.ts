@@ -1,5 +1,5 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm'
 import { spiritRequest } from './spirit-ui.tsx'
 
 // The rc.5 Chat surface publishes its render keys and matching settled nodes.

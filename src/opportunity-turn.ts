@@ -4,6 +4,10 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
  * cannot give a settled or withdrawn background opportunity a new mandate. */
 export class OpportunityTurn {
   private number = -1
+  private input = ''
+  // rc.5 refreshes context before appending user/message. Only use admitted,
+  // direct user text here. Selection is local. It never changes permissions.
+  get subject() { return this.input }
   private independent = false
   private dispatches = new Set<string>()
 
@@ -18,6 +22,7 @@ export class OpportunityTurn {
   admit(turn: number, offered: UserMessage[], delivered = offered): UserMessage[] {
     if (this.number !== turn) {
       this.number = turn
+      this.input = ''
       this.independent = false
       this.dispatches.clear()
     }
@@ -44,6 +49,8 @@ export class OpportunityTurn {
     }
     if (ignored.size && !this.independent && !this.dispatches.size) throw refusal
     this.assertCurrent()
+    const owner = delivered.findLast(({ source }) => source.kind === 'user' && !Object.hasOwn(source, 'principal'))
+    if (owner) this.input = owner.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ').slice(0, 8000)
     return ignored.size ? delivered.filter(message => !ignored.has(message.id)) : delivered
   }
 
@@ -59,6 +66,7 @@ export class OpportunityTurn {
   finish(turn: number): readonly string[] {
     if (this.number !== turn) return []
     this.number = -1
+    this.input = ''
     const admitted = [...this.dispatches]
     this.dispatches.clear()
     this.independent = false
