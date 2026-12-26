@@ -33,7 +33,7 @@
     "presentation": 2
   },
   "media": "Synthetic signals and intercepted cloud responses only. No live inference or accuracy claim.",
-  "archiveEvidence": "Release asset verification-0.5.0.json records the separate archive hash, installation, media and dual upgrade checks.",
+  "archiveEvidence": "release/0.5.0/verification-0.5.0.json on main records the separate archive hash, installation, media and dual upgrade checks.",
   "memory": {
     "tests": [
       "tests/recollection.spec.ts",

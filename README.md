@@ -1,6 +1,6 @@
 # 精神 · dsh-jingshen
 
-**精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。**0.5.0 适配 Harness 0.3.0-rc.5。** 使用 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。[下载安装包](https://github.com/fenglin233o/dsh-jingshen/releases/download/v0.5.0/dsh-jingshen-0.5.0.tgz) · [更新说明](marketplace/release-notes.md) · [验收范围](docs/ACCEPTANCE.md)。已有实例请先读[双层升级与独立恢复](docs/EVOLUTION.md)。
+**精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。**0.5.0 适配 Harness 0.3.0-rc.5。** 使用 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。[下载安装包](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.0.tar.gz) · [更新说明](marketplace/release-notes.md) · [验收范围](docs/ACCEPTANCE.md)。已有实例请先读[双层升级与独立恢复](docs/EVOLUTION.md)。
 
 **0.5.0 重建了跨会话记忆。** 比如小肥鱼先前记下“善本可外借”，据此又记下“可以办理外借手续”。你在管理面板把前提纠正为“限馆内阅览”，下次问办理手续时，旧结论就会标明依据已改变。还能查到当初为什么那么说。没有依赖外借资格的馆藏目录照常可用。[判断怎样形成、受限和失效](docs/MEMORY.md)
 
@@ -53,12 +53,14 @@ node scripts/run.mjs --state-dir "$JINGSHEN_STATE_DIR" -- dsh --profile jingshen
 
 ### 安装已构建的包
 
-从 [GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.0) 下载 `dsh-jingshen-0.5.0.tgz`，对照附件中的 SHA-256。已完成上面的源码安装时可略过这一步。
+已完成上面的源码安装时可略过这一步。下载[预构建归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.0.tar.gz)，也可以在 [GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.0) 选择 Source code (tar.gz)。归档包含构建好的服务端和浏览器端，核对[校验清单](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.0/SHA256SUMS)后可直接安装。
 
 ```sh
-dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.0.tgz
+dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.0.tar.gz
 dsh --profile jingshen --no-open
 ```
+
+如果使用标准安装包，把文件名换成 `dsh-jingshen-0.5.0.tgz`。标准包实测 8.41 MiB。解开上面的 v0.5.0 归档后，进入其中的项目目录执行 `npm pack --ignore-scripts` 即可得到标准包。复核使用 npm 11.19.1。GitHub 自动生成的归档可能重新压缩，可按[版本提交与入口摘要](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.0/verification-0.5.0.json)复核。
 
 此方式可直接使用会话、主动意向、工具、记忆与改动功能。没有独立启动器时，需要进程重启的激活会明确返回 `restart-required`。插件内修改可以通过原生 Plugin Manager 触发重新加载；是否成功以宿主回执为准。需要长期修改源码时，建议使用上面的独立目录安装方式，避免修改包管理器的缓存副本。
 

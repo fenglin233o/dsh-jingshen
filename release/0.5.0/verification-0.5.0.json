@@ -1,0 +1,235 @@
+{
+  "package": "dsh-jingshen@0.5.0",
+  "release": "v0.5.0",
+  "commit": "9acfa7ff42615fe91972df31b2de54266e6893c7",
+  "tree": "97221c62102d4467566fdcde9c515483031c4c2c",
+  "previousCommit": "ae7b9d5bc771f760c0509253172846aca6d79b10",
+  "environment": {
+    "system": "Linux",
+    "node": "24.22.3",
+    "webHost": "@deepseek-ai/dsh@0.3.0-rc.5",
+    "chromium": "156.0.8078.79"
+  },
+  "scope": "Isolated profiles, deterministic model fixtures, synthetic media, local MCP and fake IM adapter. No live accounts, paid inference, hardware, production data, consciousness or long-term model behavior evaluated.",
+  "archive": {
+    "name": "dsh-jingshen-0.5.0.tgz",
+    "sha256": "13083dd0422c8ad48390bfe7374be8f592cadf6bc47965696b5acf58de0ce82e",
+    "bytes": 8817866,
+    "unpackedBytes": 10981236,
+    "files": 245,
+    "matchesRebuild": true,
+    "allFilesMatchPublicSource": true
+  },
+  "build": {
+    "client.js": "272eadee11fdefd578236950edad53d206d07dafed3c26c85d4ed33dc9120513",
+    "index.d.ts": "7a565201f46504f7457bceae3eceaab20e7fd194843e9182f01adf505ec162db",
+    "index.js": "f49ee1bdaa859a3283e082dbcb070e7b7fb7d54f864fcd8951ebe7bdf0abe881"
+  },
+  "sourceChecks": {
+    "typecheck": true,
+    "vitestFiles": 26,
+    "vitestPassed": 298,
+    "offlineEvolutionPassed": 6
+  },
+  "packageValidation": {
+    "ready": true,
+    "package": "dsh-jingshen@0.5.0",
+    "pack": {
+      "name": "dsh-jingshen",
+      "version": "0.5.0",
+      "files": 245,
+      "unpackedSize": 10981236
+    },
+    "errors": [],
+    "warnings": []
+  },
+  "controlledHostChecks": {
+    "default": 29,
+    "activation": 1,
+    "approval-ui": 5,
+    "chat": 6,
+    "voice": 1,
+    "open-activity": 5,
+    "mediation": 15,
+    "memory": 3,
+    "world": 8,
+    "presentation": 2
+  },
+  "officialCliArchiveInstall": {
+    "memory": [
+      "In ask mode the fish chat invokes the earlier name and its actual premise without replaying the original conversation",
+      "An owner correction suspends the old consequence while the unchanged archived statement remains inspectable",
+      "The owner correction survives restart. Forgetting it restores neither version to the same chat question"
+    ],
+    "world": [
+      "rc.5 MCP manager + stdio source: fresh conversation, native compression and restart all perform the learned pair, prioritizing the older linked memory",
+      "owner pause aborts an in-flight MCP request and resume does not dispatch the remaining step",
+      "failed first step, connector withdrawal, reconnection, and cancellation produce distinct native outcomes",
+      "same completed MCP pair distinguishes full text from an index, narrows a derived judgment, preserves the catalog and supports a new finding",
+      "new conversation, native compaction and rc.5 restart preserve conditional meaning and reject swapped conditions before any MCP call",
+      "opposing observations of the same edition stay unresolved, owner correction and forgetting propagate without changing independent evidence or replaying actions",
+      "native local shell executes only the newly supplied arguments, with no implicit CLI login or replay",
+      "official IM connector and hosted dispatcher: fake adapter, sender admission, real history read, read-only denial, no owner profile or outbound delivery, reset + stop"
+    ],
+    "presentation": [
+      "official CLI installed the packaged server, client and manifest with matching hashes",
+      "rc.5 preview dialog leaves the covered launcher pending without a false playback report",
+      "native tool to rc.5 Chromium launcher, distinct consecutive waves and heart, then native session reads the visible playback reports"
+    ]
+  },
+  "distinctNativeResults": {
+    "completedAndBoundToNativeCall": 3,
+    "sameCriterion": true,
+    "distinctBindings": 2,
+    "inOrder": [
+      [
+        "开放卷",
+        "met"
+      ],
+      [
+        "缩微卷",
+        "counter"
+      ],
+      [
+        "开放卷",
+        "counter"
+      ]
+    ]
+  },
+  "speechAndImages": {
+    "checks": [
+      "consent before recording",
+      "native audio PCM matches capture",
+      "observation separated from owner text",
+      "mute, hangup and reconnect",
+      "one and two image inputs",
+      "model change aborts camera and pending audio",
+      "official DeepSeek ASR multipart WAV matches capture",
+      "mobile layout",
+      "Breeze playback and barge-in"
+    ],
+    "played": 3,
+    "interruptions": 2,
+    "scope": "Real Web, official pi-ai and speech plugins. Synthetic signals, simulated HTTP responses. No network inference or accuracy test."
+  },
+  "visionFromUnpackedPackage": {
+    "controlledModel": "Deterministic native image transport check only. No interpretation asserted.",
+    "visionControlsOnlyInPhone": true,
+    "pauseStoppedTracks": true,
+    "minimizingStoppedCameraTracks": true,
+    "leavingPhoneStoppedCameraTracks": true,
+    "hangingUpStoppedCameraTracks": true,
+    "closingPageEndedLease": true
+  },
+  "expressions": {
+    "comparedWith": "v0.4.6",
+    "observationGroups": 11,
+    "pauseInterrupted": true,
+    "noReplayOnResume": true
+  },
+  "dualUpgradeAndIndependentRestore": {
+    "boot": [
+      {
+        "phase": "original",
+        "bundledSpeech": true,
+        "host": "0.2.2-rc.5",
+        "plugin": "0.4.6",
+        "startup": [
+          "harness-old",
+          "spirit-old"
+        ],
+        "sameMain": true,
+        "sameMemoryAndProvenance": true,
+        "keptIntent": true,
+        "cancelledAbsent": true
+      },
+      {
+        "phase": "upgraded",
+        "bundledSpeech": false,
+        "host": "0.3.0-rc.5",
+        "plugin": "0.5.0",
+        "startup": [
+          "harness-ported",
+          "spirit-ported"
+        ],
+        "sameMain": true,
+        "sameMemoryAndProvenance": true,
+        "keptIntent": true,
+        "cancelledAbsent": true
+      },
+      {
+        "phase": "restored",
+        "bundledSpeech": true,
+        "host": "0.2.2-rc.5",
+        "plugin": "0.4.6",
+        "startup": [
+          "harness-old",
+          "spirit-old"
+        ],
+        "sameMain": true,
+        "sameMemoryAndProvenance": true,
+        "keptIntent": true,
+        "cancelledAbsent": true
+      }
+    ],
+    "migration": {
+      "from": 0,
+      "to": 1,
+      "memory": {
+        "from": 0,
+        "to": 1
+      }
+    },
+    "browser": {
+      "version": "156.0.8078.79",
+      "management": true,
+      "desktopCorrection": true,
+      "mobileWithdrawal": true,
+      "cancelAndForget": true
+    },
+    "memory": {
+      "retainedOriginalRows": 5,
+      "staleBasisBlocked": true,
+      "sameStatementWithoutThatBasisStillUsable": true,
+      "proposalUnconfirmed": true
+    },
+    "retainedAfter": 1,
+    "passed": true
+  },
+  "preexistingPracticeDatabase": {
+    "fixture": "prior-practice-profile",
+    "unchangedOnOpen": {
+      "spirit_memory": 10,
+      "spirit_practice": 2,
+      "spirit_execution": 7,
+      "spirit_material": 14,
+      "spirit_autonomy_intent": 1,
+      "spirit_autonomy_intent_history": 2
+    },
+    "before": {
+      "expiredIntent": true,
+      "unavailableTool": true,
+      "derivedCases": 0
+    },
+    "afterCorrectionAndReopen": {
+      "blockedWithThatBasis": true,
+      "unrelatedKept": true,
+      "dispatches": 0
+    }
+  },
+  "githubTagArchive": {
+    "url": "https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.0.tar.gz",
+    "downloadedBytes": 8861245,
+    "downloadedSha256": "03243c01a1481cfa13f1e09dcc5fca22abc3be10276d11cadbcb8fc62702c94f",
+    "filesComparedWithTag": 259,
+    "matchesPublicTag": true,
+    "installedWithHostCli": true,
+    "passedSuites": {
+      "memory": 3,
+      "world": 8,
+      "presentation": 3
+    },
+    "repackedWithNpm": "11.19.1",
+    "matchesStandardPackage": true
+  }
+}

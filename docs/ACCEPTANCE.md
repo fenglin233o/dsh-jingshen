@@ -27,7 +27,7 @@
 
 ## 复核范围
 
-- [源码复测摘要](verification.json)记录本次预构建入口、类型检查、单元及离线演练。归档安装和完整双层迁移的复核结果见 [Release 附件](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.0)，使用归档自身的 SHA-256 关联。复测方法见[实现](IMPLEMENTATION.md)、[媒体](MEDIA.md)和[迁移](EVOLUTION.md)。
+- [源码复测摘要](verification.json)记录本次预构建入口、类型检查、单元及离线演练。归档安装和完整双层迁移的复核结果见 [v0.5.0 安装与迁移复核](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.0/verification-0.5.0.json)，使用归档自身的 SHA-256 关联。复测方法见[实现](IMPLEMENTATION.md)、[媒体](MEDIA.md)和[迁移](EVOLUTION.md)。
 - 使用实际安装的 rc.5 及其认证、语音和模型适配器。测试进程捕获外发协议，核实模型标识、传输内容、响应分离和取消。部分宿主专项使用独立的受控协议适配器。测试数据使用合成音频、视频、回复及临时凭据。
 - 不使用真实账号、私密媒体或收费模型，不给出识别率、网络延迟或推理效果结论。Astra、DeepSeek ASR、独立 GPT 转写和 Breeze 的真实账号权限、返回质量及费用均需在有授权时另验。
 
