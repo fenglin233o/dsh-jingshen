@@ -1,0 +1,46 @@
+{
+  "package": "dsh-jingshen",
+  "packageVersion": "0.5.0",
+  "status": "controlled release validation",
+  "date": "2026-12-26",
+  "base": {
+    "public": "ae7b9d5bc771f760c0509253172846aca6d79b10",
+    "tag": "v0.4.6"
+  },
+  "runtime": "@deepseek-ai/dsh@0.3.0-rc.5",
+  "node": "24.22.3",
+  "build": {
+    "client.js": "272eadee11fdefd578236950edad53d206d07dafed3c26c85d4ed33dc9120513",
+    "index.d.ts": "7a565201f46504f7457bceae3eceaab20e7fd194843e9182f01adf505ec162db",
+    "index.js": "f49ee1bdaa859a3283e082dbcb070e7b7fb7d54f864fcd8951ebe7bdf0abe881"
+  },
+  "source": {
+    "typecheck": true,
+    "vitestFiles": 26,
+    "vitestPassed": 298,
+    "offlineEvolutionPassed": 6
+  },
+  "integration": {
+    "default": 29,
+    "activation": 1,
+    "approval-ui": 5,
+    "chat": 6,
+    "voice": 1,
+    "open-activity": 5,
+    "mediation": 15,
+    "memory": 3,
+    "world": 8,
+    "presentation": 2
+  },
+  "media": "Synthetic signals and intercepted cloud responses only. No live inference or accuracy claim.",
+  "archiveEvidence": "release/0.5.0/verification-0.5.0.json on main records the separate archive hash, installation, media and dual upgrade checks.",
+  "memory": {
+    "tests": [
+      "tests/recollection.spec.ts",
+      "tests/recollection-runtime.mjs",
+      "tests/practice-runtime.mjs",
+      "tests/evolution-browser.mjs"
+    ],
+    "scope": "Actual Web host and native MCP with deterministic protocol fixtures. No live inference, long-term judgment or subjective experience measured."
+  }
+}

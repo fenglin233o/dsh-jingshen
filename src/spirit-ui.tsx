@@ -1,3 +1,4 @@
+import { spiritFetch, requestId } from './web-client.ts'
 import {
   useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
   type CSSProperties, type KeyboardEvent, type ReactNode,
@@ -53,14 +54,11 @@ class SpiritHttpError extends Error {
 
 export async function spiritRequest<T>(path: string, payload?: unknown, signal?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(15000)
-  const response = await fetch(`/personal-spirit/api/${path}`, {
-    credentials: 'same-origin',
+  const response = await spiritFetch(`/personal-spirit/api/${path}`, {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: {
-      'x-personal-spirit': '1',
-      ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
-    },
-    ...(payload === undefined ? {} : { method: 'POST', body: JSON.stringify(payload) }),
+    ...(payload === undefined ? {} : {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    }),
   })
   const value: unknown = await response.json().catch(() => undefined)
   if (!response.ok) {
@@ -116,9 +114,9 @@ function useSpiritChat(open: boolean) {
   const [cycle, setCycle] = useState(0)
   const [unread, setUnread] = useState(0)
   const [publication, setPublication] = useState<PublicationGesture>()
-  const seen = useRef<{ sessionId: string; cursor: number }>()
-  const live = useRef<ChatPage>()
-  const older = useRef<AbortController>()
+  const seen = useRef<{ sessionId: string; cursor: number }>(undefined)
+  const live = useRef<ChatPage>(undefined)
+  const older = useRef<AbortController>(undefined)
   const acknowledge = useCallback(() => {
     if (!live.current) return
     const { mainId, cursor } = live.current
@@ -245,7 +243,7 @@ function fishActivity(presence: Presence | undefined): FishActivity {
   }
 }
 
-function useWorkArea(launcher: React.RefObject<HTMLDivElement>) {
+function useWorkArea(launcher: React.RefObject<HTMLDivElement | null>) {
   const [edges, setEdges] = useState({ left: 0, right: 0 })
   useLayoutEffect(() => {
     const root = launcher.current
@@ -302,11 +300,11 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
   const [watching, setWatching] = useState(false)
   const [nativePending, setNativePending] = useState(0)
   const [gesture, setGesture] = useState<PublicationGesture>()
-  const usedGesture = useRef<PublicationGesture>()
+  const usedGesture = useRef<PublicationGesture>(undefined)
   const [sourceError, setSourceError] = useState('')
-  const dispatch = useRef<{ requestId: string; text: string }>()
+  const dispatch = useRef<{ requestId: string; text: string }>(undefined)
   const pending = useRef(false)
-  const lifetime = useRef<AbortController>()
+  const lifetime = useRef<AbortController>(undefined)
   const root = useRef<HTMLDivElement>(null)
   const dialogTitle = useRef<HTMLHeadingElement>(null)
   const launcher = useRef<HTMLButtonElement>(null)
@@ -315,7 +313,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
   const focusPhoneEntry = useRef(false)
   const focusLauncher = useRef(false)
   const receivedOpen = useRef(openSignal)
-  const olderHeight = useRef<{ top: number; height: number }>()
+  const olderHeight = useRef<{ top: number; height: number }>(undefined)
   const id = useId()
   const showing = mode !== 'closed'
   const chat = useSpiritChat(showing)
@@ -327,6 +325,13 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
   const { left, right } = useWorkArea(root)
   const kind = data?.presence.activity.kind
   const paused = kind === 'paused' || kind === 'stopped'
+  useEffect(() => {
+    if (!isAuthorized(error)) {
+      setMode(current => current === 'closed' ? current : 'chat')
+      setMediaPanel(undefined)
+      setNativePending(0)
+    }
+  }, [error])
   const canSend = !!data && !error && !paused
   const media = data?.presence.activity.media
   const watchingVideo = watching || media?.kind === 'video' && media.state === 'playing'
@@ -423,7 +428,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
   const attemptSend = async () => {
     const text = draft.trim()
     if (!text || !canSend || pending.current) return
-    if (dispatch.current?.text !== text) dispatch.current = { requestId: crypto.randomUUID(), text }
+    if (dispatch.current?.text !== text) dispatch.current = { requestId: requestId(), text }
     pending.current = true
     setSending(true)
     setSendError(undefined)
@@ -500,7 +505,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
             <button type="button" className="jingshen-icon" title="选择主会话模型" aria-label="选择主会话模型"
               disabled={!data || !!error} onClick={() => { setMediaPanel(undefined); setMode('model') }}><Icon name="model" /></button>
             <button type="button" className="jingshen-icon" title="管理精神"
-              aria-label="管理精神" onClick={() => { setMediaPanel(undefined); setMode('manage') }}><Icon name="settings" /></button>
+              aria-label="管理精神" disabled={!data || !!error} onClick={() => { setMediaPanel(undefined); setMode('manage') }}><Icon name="settings" /></button>
           </>}
           {data && <VisionControls paused={paused || !isAuthorized(error)} inPhone={isPhone} callInProgress={callInProgress}
             open={mediaPanel === 'vision'} panelId={`${id}-vision`} onToggle={() => toggleMedia('vision')} onWatchingChange={setWatching} />}
@@ -515,7 +520,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
             action={action} onCall={onCall} listening={onCall && call?.phase === 'listening'} speaking={speaking} /></div>
           <VoiceCall active={!!data && !paused && !error} optionsOpen={mediaPanel === 'voice'} optionsId={`${id}-voice`}
             onCallChange={setCall} saveBreezeKey={saveBreezeKey} />
-        </div> : mode === 'manage' ? <div className="jingshen-management">{renderManagement(leaveForSession)}</div>
+        </div> : mode === 'manage' && data ? <div className="jingshen-management">{renderManagement(leaveForSession)}</div>
           : mode === 'model' ? <div className="jingshen-model-view">
             {data ? renderModels(data.mainId) : <p>连接到主会话后可选择模型。</p>}
           </div> : <>
@@ -562,7 +567,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
       </div>}
       {sourceError && showChat && <div className="jingshen-notice" role="alert">{sourceError}</div>}
       {error && mode === 'chat' && !isPhone && <div className="jingshen-notice" role="alert">
-        <span>{isAuthorized(error) ? error.message : '请在已连接的本机 Harness 中重新打开此窗口。'}</span>
+        <span>{isAuthorized(error) ? error.message : '请重新登录 Harness，再打开此窗口。'}</span>
         <button type="button" onClick={refresh}>重试</button>
       </div>}
       {showChat && <footer className="jingshen-footer">

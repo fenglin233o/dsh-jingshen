@@ -454,6 +454,17 @@ function findSessionId(value) {
   return [...flatten(value)].find(item => typeof item.sessionId === 'string')?.sessionId
 }
 
+// Keep a test-only Loader entry separate from the install under test. rc.5
+// rejects two distinct sources that both claim a browser package's name.
+export function fixtureEntry(scratch, source) {
+  const root = join(scratch, 'host-fixture')
+  mkdirSync(root, { recursive: true })
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name:'spirit-test-host', private:true, type:'module' }))
+  const entry = join(root, 'index.mjs')
+  writeFileSync(entry, 'export * from ' + JSON.stringify(pathToFileURL(source).href) + '\n')
+  return entry
+}
+
 export async function installWebProfile({ binary, home, profileName, scratch, snapshot, archive }) {
   const run = promisify(execFile)
   const options = { cwd: scratch, env: { ...process.env, DSH_HOME: home, npm_config_offline: archive ? process.env.npm_config_offline ?? 'false' : 'true', DSH_TELEMETRY_DISABLED: '1' },
@@ -508,7 +519,7 @@ async function main() {
     '- insert:',
     ...(suite === 'world' ? ['cordis-plugin-im-core', 'dsh-im', 'dsh-im-connector'].flatMap(name => [
       `    - id: test-${name}`, `      name: ${JSON.stringify(join(runtime, 'node_modules/@deepseek-ai', name, 'lib/index.js'))}`]) : []),
-    '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(join(snapshot, 'tests/runtime-smoke.mjs'))}`, '',
+    '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(fixtureEntry(scratch, join(snapshot, 'tests/runtime-smoke.mjs')))}`, '',
   ].join('\n'))
   const token = randomBytes(32).toString('hex'), checks = [], nativeArtifacts = []
   let child, origin, browserUrl, bootNumber = 0, processError

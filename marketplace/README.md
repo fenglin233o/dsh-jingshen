@@ -1,6 +1,6 @@
 # 精神：公开分发与市场收录
 
-当前为 `dsh-jingshen@0.5.0` ，目标宿主为 DeepSeek Harness `0.3.0-rc.5`。[GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.0) 提供安装包。本次未发布 npm 或提交市场。安装与验收见 [README](../README.md) 和 [安装包复核](RELEASE-VALIDATION.md)。下文的公开发行路径和市场调研为历史记录，涉及旧版本的命令只对当时版本有效。
+当前为 `dsh-jingshen@0.5.1` ，目标宿主为 DeepSeek Harness `0.3.0-rc.5`。[GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 提供安装包。本次未发布 npm 或提交市场。安装与验收见 [README](../README.md) 和 [安装包复核](RELEASE-VALIDATION.md)。下文的公开发行路径和市场调研为历史记录，涉及旧版本的命令只对当时版本有效。
 
 ## 本次选定的市场
 

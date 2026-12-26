@@ -19,6 +19,7 @@ type CallDelivery = VoiceDelivery & { source?: VoiceSource; breezeRequested?: bo
 type Call = {
   id: string
   providers: VoiceProviders
+  login?: AbortSignal
   abort: AbortController
   attachBy: ReturnType<typeof setTimeout>
   receive?: (event: VoiceEvent) => void
@@ -122,7 +123,7 @@ export class VoiceService {
     this.options.checkActive()
   }
 
-  async open(permission?: { consent?: string; input?: string; output?: string }): Promise<{ id: string; input: boolean; neural: boolean; output: VoiceAvailability['output']; setup?: VoiceAvailability['setup'] }> {
+  async open(permission?: { consent?: string; input?: string; output?: string }, access?: { login: AbortSignal; current(): boolean }): Promise<{ id: string; input: boolean; neural: boolean; output: VoiceAvailability['output']; setup?: VoiceAvailability['setup'] }> {
     this.requireActive()
     const { providers, consent, check } = await this.detect()
     // A stale web client must never acquire cloud permissions from the old zero-argument call.
@@ -133,19 +134,27 @@ export class VoiceService {
     if (!permission?.input) providers.input = null
     if (!permission?.output) providers.output = null
     this.requireActive()
+    if (access && !access.current()) throw new Error('登录已结束')
+    const login = access?.login
+    login?.throwIfAborted()
     if (this.calls.size >= 3) throw new Error('通话连接已满，请先挂断其他窗口')
     const id = randomUUID()
     const attachBy = setTimeout(() => this.hangup(id, '连接已过期'), 15_000)
     attachBy.unref()
     const abort = new AbortController()
-    this.calls.set(id, { id, providers, attachBy, check, seen: new Set(), messages: new Map(), recent: new Map(), pendingBytes: 0,
+    this.calls.set(id, { id, login, providers, attachBy, check, seen: new Set(), messages: new Map(), recent: new Map(), pendingBytes: 0,
       inputs: new Map(), sequence: 0, discardedThrough: 0, abort })
+    login?.addEventListener('abort', () => this.hangup(id, '登录已结束'), { once: true, signal: abort.signal })
     if (providers.input?.watch) {
       const ended = () => { if (!abort.signal.aborted) this.hangup(id, changed) }
       void providers.input.watch(abort.signal).then(ended, ended)
     }
     return { id, input: !!providers.input, neural: !!providers.output, output: providers.output?.info ?? null,
       ...(providers.setup && { setup: providers.setup }) }
+  }
+
+  owns(id: string, login: AbortSignal): boolean {
+    return !login.aborted && this.calls.get(id)?.login === login
   }
 
   private requireCall(id: string): Call {

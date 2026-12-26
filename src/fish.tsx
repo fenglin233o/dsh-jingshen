@@ -1,3 +1,4 @@
+import { spiritPath } from './web-client.ts'
 import type { CSSProperties } from 'react'
 import { choreography, type ExpressionEvent } from './expression-protocol.ts'
 import { SocialGesture } from './fish-social.tsx'
@@ -38,7 +39,6 @@ interface FishPose extends Sprite {
   ear?: PosePoint
 }
 
-const fishAssets = '/personal-spirit/assets/fish/'
 const phone: FishPose = {
   sheet: 'activity', frame: 2, center: [-.4, 1.7], mouth: [44.7, 51], portrait: [44.8, 46.2],
   hair: [75, 64], tail: [83, 70],
@@ -72,7 +72,7 @@ const quiet: Record<'thinking' | 'resting' | 'paused' | 'stopped', FishPose> = {
 
 function spriteStyle({ sheet, frame }: Sprite): CSSProperties {
   return {
-    backgroundImage: `url("${fishAssets}${sheet}.png")`,
+    backgroundImage: `url("${spiritPath('/personal-spirit/assets/fish/' + sheet + '.png')}")`,
     backgroundSize: '300% 200%',
     backgroundPosition: `${50 * (frame % 3)}% ${100 * Math.floor(frame / 3)}%`,
   }

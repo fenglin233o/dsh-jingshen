@@ -1,3 +1,4 @@
+import { spiritFetch } from './web-client.ts'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -92,10 +93,9 @@ async function request<T>(path: string, data?: unknown, signal?: AbortSignal): P
   if (signal?.aborted) abort()
   const timeout = setTimeout(abort, 20_000)
   try {
-    const response = await fetch(`/personal-spirit/api/${path}`, {
-      method: data === undefined ? 'GET' : 'POST', credentials: 'same-origin', signal: controller.signal,
-      headers: { 'x-personal-spirit': '1', ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
-      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+    const response = await spiritFetch(`/personal-spirit/api/${path}`, {
+      method: data === undefined ? 'GET' : 'POST', signal: controller.signal,
+      ...(data === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }),
     })
     let result: unknown
     try { result = await response.json() } catch { throw new Error(response.ok ? '服务返回了无法读取的数据，请重试。' : `请求失败（HTTP ${response.status}），请重试。`) }
@@ -331,7 +331,7 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
   const [selected, setSelected] = useState<string>(), [tab, setTab] = useState<Tab>('activity')
   const [pending, setPending] = useState<string>(), [reloading, setReloading] = useState(false), [notice, setNotice] = useState('')
   const [permissionDraft, setPermissionDraft] = useState<PermissionMode>(), [updatedAt, setUpdatedAt] = useState<string>()
-  const live = useRef(false), sequence = useRef(0), acting = useRef(false), fetching = useRef(false), life = useRef<AbortController>()
+  const live = useRef(false), sequence = useRef(0), acting = useRef(false), fetching = useRef(false), life = useRef<AbortController>(undefined)
   const panelId = useId()
   const refresh = useCallback(async () => {
     const id = ++sequence.current
@@ -694,7 +694,7 @@ function SpiritOverlay({ ctx, useWorkspaces }: SpiritOverlayProps) {
   </>
 }
 
-export const inject = ['slots', 'sessions', 'layout', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'remote', 'remote.session']
+export const inject = ['slots', 'sessions', 'layout', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'remote', 'remote.session', 'remote.models']
 export function apply(ctx: ClientContext): void {
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: privateMainPanel }, () => null))
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'dsh-jingshen' },

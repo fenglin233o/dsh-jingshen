@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { installWebProfile } from './runtime-smoke.mjs'
+import { fixtureEntry, installWebProfile } from './runtime-smoke.mjs'
 import { testLogin } from './host-login.mjs'
 import { evolve } from '../scripts/evolve.mjs'
 
@@ -20,7 +20,7 @@ const bin = 'node_modules/@deepseek-ai/dsh/lib/bin.js', pkg = 'node_modules/@dee
 assert.equal(json(join(baseline, pkg)).version, '0.2.2-rc.5')
 assert.equal(json(join(upstream, pkg)).version, '0.3.0-rc.5')
 assert.equal(json(join(old, 'package.json')).version, '0.4.6')
-assert.equal(json(join(source, 'package.json')).version, '0.5.0')
+assert.equal(json(join(source, 'package.json')).version, '0.5.1')
 const live = join(root, 'live'), harness = join(live, 'harness'), home = join(live, 'home'), spirit = join(live, 'spirit')
 const state = join(live, 'state'), trial = join(root, 'rehearsal'), candidate = join(root, 'build')
 const profileName = 'evolution-test', binary = join(harness, bin), markers = join(root, 'loads.txt')
@@ -56,7 +56,7 @@ function adapt(id, liveDir, input, path) {
 }
 const plan = { authority: 'Isolated fixture only. No real account, deployment or running instance.', state, home,
   harness: { ...adapt('harness', harness, upstream, bin), versionFile: pkg, baseline, baselineRef: 'npm @deepseek-ai/dsh@0.2.2-rc.5', upstreamRef: 'npm @deepseek-ai/dsh@0.3.0-rc.5' },
-  spirit: { ...adapt('spirit', spirit, candidate, 'lib/index.js'), baseline: old, baselineRef: 'v0.4.6', upstreamRef: 'local candidate 0.5.0' } }
+  spirit: { ...adapt('spirit', spirit, candidate, 'lib/index.js'), baseline: old, baselineRef: 'v0.4.6', upstreamRef: 'local candidate 0.5.1' } }
 const planFile = join(root, 'plan.json')
 save(planFile, JSON.stringify(plan, null, 2))
 await installWebProfile({ binary, home, profileName, scratch: live, snapshot: spirit })
@@ -64,7 +64,7 @@ save(join(home, 'profiles', profileName, 'cordis.patch.yml'), [
   '- id: dsh-spirit', '  config:', '    stateDir: ' + JSON.stringify(state), '    openIntervalMinutes: 0',
   '- id: agent-default-model', '  config:', '    provider: spirit-fixture', '    model: fixture-one', '    reasoningEffort: low',
   ...['llm-deepseek','llm-deepseek-account','llm-pi-ai','session-title-llm'].flatMap(id => ['- id: ' + id, '  disabled: true']),
-  '- insert:', '    - id: spirit-runtime-fixture', '      name: ' + JSON.stringify(join(spirit, 'tests/runtime-smoke.mjs')), '',
+  '- insert:', '    - id: spirit-runtime-fixture', '      name: ' + JSON.stringify(fixtureEntry(live, join(spirit, 'tests/runtime-smoke.mjs'))), '',
 ].join('\n'))
 const report = { boot: [] }
 let main, memory, kept, cancelled, corrected, pending, forgotten, originalRecords

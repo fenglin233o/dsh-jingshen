@@ -1,5 +1,7 @@
 # 云端通话、连续视觉与小肥鱼
 
+远程录音、摄像头与屏幕共享请使用 [HTTPS](DEPLOYMENT.md)。选择当前浏览器的设备。启动时重新核对登录和所选模型，退出该设备会取消关联的通话和画面共享。共享给云端的内容无法事后收回。Chromium 视频控制扩展仍限原有本机范围。
+
 先在小肥鱼通讯窗选择主会话模型，再点电话。进入页面或「检查语音」只核验本次路由和配置。通话、摄像头、屏幕或视频、保留视觉经验各有自己的选择。没有任何一项授权会自动开启另一项。
 
 ## 谁会收到录音
@@ -85,9 +87,10 @@ ffmpeg -v error -f lavfi -i 'color=red:s=320x192:r=8:d=5' -f lavfi -i 'color=blu
   -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0' -threads 1 -pix_fmt yuv420p "$clips/camera.y4m"
 ffmpeg -v error -i "$clips/camera.y4m" -t 24 -c:v libvpx-vp9 -threads 1 -deadline realtime -cpu-used 8 "$clips/a.webm"
 ffmpeg -v error -i "$clips/a.webm" -vf reverse -c:v libvpx-vp9 -threads 1 -deadline realtime -cpu-used 8 "$clips/b.webm"
+# 视觉测试使用 OpenSSL 与 NSS certutil 创建临时浏览器信任库
 node tests/vision-browser-smoke.mjs --runtime "$DSH_RUNTIME" --playwright "$PLAYWRIGHT_CORE" \
   --video "$clips/a.webm" --second-video "$clips/b.webm" --camera "$clips/camera.y4m"
-node tests/voice-harness-browser-smoke.mjs "$DSH_RUNTIME" "$PLAYWRIGHT_CORE" "$clips/voice" /绝对路径/dsh-jingshen-0.5.0.tgz
+node tests/voice-harness-browser-smoke.mjs "$DSH_RUNTIME" "$PLAYWRIGHT_CORE" "$clips/voice" /绝对路径/dsh-jingshen-0.5.1.tgz
 ```
 
 两个脚本均应使用全新的工作目录。只分享脱敏摘要。隔离 profile、完整日志、录音及图像附件留在测试环境中。

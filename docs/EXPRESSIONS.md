@@ -28,11 +28,11 @@
 
 ## 复现
 
-在含 `v0.4.6` 标签的源码仓、Node 24 和项目依赖就绪的环境执行。浏览器检查要求 Node 可解析 `playwright-core`，默认使用 `/usr/bin/chromium`，也可设置 `CHROMIUM` 指向本机可执行文件。
+在含 `v0.4.6` 标签的源码仓、Node 26 和项目依赖就绪的环境执行。浏览器检查要求 Node 可解析 `playwright-core`，默认使用 `/usr/bin/chromium`，也可设置 `CHROMIUM` 指向本机可执行文件。
 
 ```sh
 npm test -- --maxWorkers=1 tests/conversation.spec.ts tests/fish.spec.tsx tests/spirit-ui.spec.tsx tests/http.spec.ts
-node --experimental-transform-types tests/expression-browser-smoke.mjs
+node --import tsx tests/expression-browser-smoke.mjs
 ```
 
 脚本使用临时 SQLite 和回环 HTTP 服务。旧版取标签中的 Conversation 和已构建 Web 客户端，新版运行当前源码中的 Conversation、HTTP 路由、角色资源和 SpiritWindow。命令打印原帧和 `observations.json` 所在目录。可以指定一个空目录作为脚本参数。

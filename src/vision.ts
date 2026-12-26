@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
-import { sameOrigin } from './http.ts'
+import { ownerRoute } from './web-access.ts'
 import { permittedVideoUrl, videoHost } from './vision-url.ts'
 import { admitImage, changed, observeScene, requireVision, sameRoute, VisionError,
   type Sample, type SampleTime, type VisionRequest, type VisionRoute } from './vision-model.ts'
@@ -52,11 +52,13 @@ export type VisionObservation = {
   kind: 'model-interpretation'
 }
 type Grant = {
+  login?: AbortSignal
   route: VisionRoute; remember: boolean; current: () => boolean
   observe: (request: VisionRequest) => ReturnType<typeof observeScene>
   onObservation?: (observation: VisionObservation) => void
 }
 type Capture = {
+  disposeLogin?: () => void
   token: string; source: Source; expires: number; deadline: number; grant: Grant
   command?: WatchCommand; playingUntil?: number; last?: SampleTime
   library?: { host: string; selected?: string }
@@ -104,7 +106,17 @@ export class LiveVision {
     this.failure = undefined
     this.capture = { token, source, grant, expires: now + leaseMs, deadline: now + limitMs,
       recent: [], sentImages: [], library, nextSample: now }
+    const login = grant.login
+    if (login) {
+      const revoked = () => this.stop(token, '登录已结束。')
+      login.addEventListener('abort', revoked, { once: true })
+      this.capture.disposeLogin = () => login.removeEventListener('abort', revoked)
+    }
     return token
+  }
+
+  owns(token: string, login: AbortSignal): boolean {
+    return !login.aborted && this.capture?.token === token && this.capture.grant.login === login
   }
 
   private clearScene(capture: Capture) {
@@ -121,6 +133,7 @@ export class LiveVision {
     const capture = this.capture
     this.capture = undefined
     this.failure = error
+    capture?.disposeLogin?.()
     if (capture) this.clearScene(capture)
   }
 
@@ -352,17 +365,18 @@ export function registerVision(ctx: Context, options: {
     if (!current(agent, selection)) throw new VisionError(changed)
     return { agent, route: routeInput.parse(selection) }
   }
-  const unbindHttp = ctx.webServer.register({ kind: 'prefix', path, handler: async (req, res) => {
+  const unbindHttp = ownerRoute(ctx, path, async (req, res, access) => {
     const reply = (status: number, value: unknown) => {
+      if (res.destroyed || res.writableEnded) return
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
       res.end(JSON.stringify(value))
     }
     const route = new URL(req.url ?? '/', 'http://localhost').pathname.slice(path.length)
-    if (!sameOrigin(req, ctx.webServer.port, ctx.webServer.protocol)) return reply(403, { error: '需要本机同源请求。' })
     try {
       if (req.method === 'GET' && !route) return reply(200, live.snapshot())
       if (req.method !== 'POST') return reply(404, { error: '接口不存在。' })
       const input = await readInput(req, route === '/image' || route === '/frame' ? maxImageBody : undefined)
+      if (!access.current()) return
       if (route === '/capability') {
         const checked = registration
         const resolved = await resolveRoute()
@@ -373,13 +387,16 @@ export function registerVision(ctx: Context, options: {
         const { source, allowedHost, route: expected, registration: checked, remember } = startInput.parse(input)
         if (remember && !options.onObservation) throw new VisionError('当前还不能将视觉判断留作经验。')
         const { agent, route } = await resolveRoute(expected)
-        if (res.destroyed) return
+        if (!access.current()) return
         const token = live.start(source, {
+          login: access.login,
           current: () => checked === registration && current(agent, route), route, remember, onObservation: options.onObservation,
           observe: request => observeScene(ctx, agent, request),
         }, allowedHost)
         return reply(201, { token, deadline: live.snapshot().deadline })
       }
+      const suppliedToken = tokenInput.passthrough().parse(input).token
+      if (!live.owns(suppliedToken, access.login)) return reply(403, { error: '此连接未获该画面的授权。' })
       if (route === '/stop') { live.stop(tokenInput.parse(input).token); publishWatching(); return reply(200, { stopped: true }) }
       if (route === '/poll') return reply(200, live.poll(tokenInput.parse(input).token))
       if (route === '/ended') {
@@ -402,7 +419,7 @@ export function registerVision(ctx: Context, options: {
         try {
           const { agent } = await resolveRoute(expected)
           const admit = () => {
-            if (res.destroyed || !current(agent, expected)) throw new VisionError('当前画面已取消。')
+            if (!access.current() || !current(agent, expected)) throw new VisionError('当前画面已取消。')
             live.assertFrame(token, capturedAt, commandId)
           }
           admit()
@@ -420,7 +437,7 @@ export function registerVision(ctx: Context, options: {
     } catch (error) {
       if (!res.destroyed) return reply(400, { error: error instanceof VisionError ? error.message : '视觉请求无效或模型不可用，请检查授权和当前模型。' })
     }
-  } })
+  })
   return {
     bind, snapshot: () => live.snapshot(), stop,
     dispose: () => { disposed = true; clearInterval(presence); stop(); unbindHttp(); unbindSelection(); unbindRegistration() },

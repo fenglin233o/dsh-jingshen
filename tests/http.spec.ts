@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createServer, request, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { SpiritControl, type AccessMode } from '../src/control.ts'
-import { registerHttp, sameOrigin, type SpiritHttpRuntime } from '../src/http.ts'
+import { registerHttp, type SpiritHttpRuntime } from '../src/http.ts'
 import { PersonalService } from '../src/service.ts'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -24,17 +24,20 @@ async function fixture() {
     postChat: vi.fn(async input => ({ accepted: true, requestId: input.requestId, messageId: `owner:${input.requestId}` })),
     mediation: vi.fn((sessionId, messageId) => ({ records: messageId === 'linked' ? [{ sessionId, messageId, disposition: 'speak' }] : [] })),
   }
-  let handler!: (req: IncomingMessage, res: ServerResponse) => Promise<void>
-  const server = createServer((req, res) => { void handler(req, res).catch(error => { res.writeHead(500); res.end(String(error)) }) })
+  const lifetime = new AbortController()
+  const login = { id: 'web-session', principal: { kind: 'owner' }, signal: lifetime.signal }
+  let handler!: (req: IncomingMessage, res: ServerResponse, peer: typeof login | undefined) => Promise<void>
+  const server = createServer((req, res) => { void handler(req, res, login).catch(error => { res.writeHead(500); res.end(String(error)) }) })
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Missing loopback server address')
   const port = address.port, disposer = vi.fn()
   const webServer = { host: '127.0.0.1', protocol: 'http:', port,
     register: (route: { kind: string; path: string; handler: typeof handler }) => {
-      expect(route).toMatchObject({ kind: 'prefix', path: '/personal-spirit/api' }); handler = route.handler; return disposer
+      expect(route).toMatchObject({ kind: 'prefix', path: '/personal-spirit/api', auth: 'required' }); handler = route.handler; return disposer
     } }
-  const unregister = registerHttp({ webServer } as unknown as Context, service, 'spirit-main', runtime)
+  const connection = { admit: vi.fn(() => ({ peer: login })) }
+  const unregister = registerHttp({ webServer, connection, get: () => undefined } as unknown as Context, service, 'spirit-main', runtime)
   cleanup.push(async () => {
     unregister()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
@@ -56,7 +59,7 @@ async function fixture() {
       outgoing.on('error', reject)
       outgoing.end(options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body)))
     })
-  return { service, control, runtime, webServer, port, send }
+  return { service, control, runtime, webServer, port, send, login, lifetime, connection }
 }
 
 describe('actual local HTTP owner controls', () => {
@@ -97,7 +100,7 @@ describe('actual local HTTP owner controls', () => {
     expect((await f.send('/state')).status).toBe(403)
     expect((await f.send('/state', { headers: { origin: `https://127.0.0.1:${f.port}` } })).status).toBe(200)
     expect((await f.send('/state', { headers: { host: `[::1]:${f.port}`, origin: `https://[::1]:${f.port}` } })).status).toBe(200)
-    expect(sameOrigin({ headers: { host: '127.0.0.1:1234', 'x-personal-spirit': '1' } }, undefined)).toBe(false)
+    expect((await f.send('/state', { headers: { 'sec-fetch-site': 'same-site' } })).status).toBe(403)
   })
 
   it('rejects malformed, oversized and overprivileged permission bodies without calling the runtime', async () => {
@@ -140,7 +143,7 @@ describe('actual local HTTP owner controls', () => {
     for (const query of ['?after=1&before=2', '?after=-1', '?limit=1000']) expect((await f.send(`/chat${query}`)).status).toBe(400)
     const input = { requestId: 'entry-1', text: ' 本人的文字 ' }
     expect(await f.send('/chat', { method: 'POST', body: input })).toMatchObject({ status: 202, json: { accepted: true, messageId: 'owner:entry-1' } })
-    expect(f.runtime.postChat).toHaveBeenCalledExactlyOnceWith(input)
+    expect(f.runtime.postChat).toHaveBeenCalledExactlyOnceWith(input, expect.any(AbortSignal))
     expect((await f.send('/chat', { method: 'POST', body: { ...input, author: 'spirit' } })).status).toBe(400)
     expect((await f.send('/chat', { method: 'POST', body: input, headers: { origin: 'null' } })).status).toBe(403)
     expect((await f.send('/mediation?sessionId=spirit-main')).status).toBe(400)
@@ -189,5 +192,36 @@ describe('actual local HTTP owner controls', () => {
     expect(response.json.error).toBe('Native permission propagation failed')
     expect(f.control.current().mode).toBe('ask')
     expect((await f.send('/missing')).status).toBe(404)
+  })
+})
+
+describe('owner identity stays bound across the request body', () => {
+  it('rejects non-owner principals even when Host authentication succeeds', async () => {
+    const f = await fixture()
+    f.login.principal.kind = 'guest'
+    expect((await f.send('/state')).status).toBe(403)
+    expect((await f.send('/permissions', { method:'POST', body:{ mode:'full' } })).status).toBe(403)
+    expect(f.runtime.permissions).not.toHaveBeenCalled()
+    expect(f.runtime.snapshot).not.toHaveBeenCalled()
+  })
+  it('rejects switching to another live owner before commitment, even with a copied id', async () => {
+    const f = await fixture()
+    f.connection.admit.mockReturnValue({ peer:{ ...f.login, signal:new AbortController().signal } })
+    expect((await f.send('/permissions', { method:'POST', body:{ mode:'full' } })).status).toBe(401)
+    expect(f.runtime.permissions).not.toHaveBeenCalled()
+  })
+  it('cancels work awaiting the Host when that specific login ends', async () => {
+    const f = await fixture()
+    const start = Promise.withResolvers<AbortSignal>()
+    f.runtime.postChat = async (_input, signal) => {
+      start.resolve(signal)
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once:true }))
+      return { accepted:false }
+    }
+    const response = f.send('/chat', { method:'POST', body:{ text:'稍后再执行', requestId:'ad5060ca-7349-46cf-ae82-122c08505014' } })
+    const signal = await start.promise
+    f.lifetime.abort()
+    expect((await response).status).toBe(401)
+    expect(signal.aborted).toBe(true)
   })
 })

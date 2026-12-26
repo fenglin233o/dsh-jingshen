@@ -1,5 +1,5 @@
-// Run from a checkout with v0.4.6, Node 24, Chromium and playwright-core.
-// node --experimental-transform-types tests/expression-browser-smoke.mjs <empty-proof-directory>
+// Run from a checkout with v0.4.6, Node 26, Chromium and playwright-core.
+// node --import tsx tests/expression-browser-smoke.mjs <empty-proof-directory>
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
@@ -68,13 +68,14 @@ try {
   await bundle.close()
   const routes = new Map()
   const webServer = { host: '127.0.0.1', protocol: 'http:', register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } }
+  const ownerPeer = { id: 'controlled-owner', principal: { kind: 'owner' }, signal: new AbortController().signal }
   registerFishAssets({ webServer }, project)
-  registerHttp({ webServer }, {}, 'main', {
+  registerHttp({ webServer, connection: { admit: () => ({ peer: ownerPeer }) }, get: () => undefined }, {}, 'main', {
     chat: input => {
       pollCount++
       return { ...chat.page(input), presence: chat.presence(control.state, control.revision, thinking) }
     },
-    expressionHttp: (req, res, path) => handleExpressionHttp(chat, () => control, req, res, path),
+    expressionHttp: (req, res, path, access) => handleExpressionHttp(chat, () => control, req, res, path, access),
   })
   server = createServer(async (req, res) => {
     try {
@@ -86,10 +87,10 @@ try {
       } else if (path === '/entry.js' || path === '/legacy.js') {
         res.writeHead(200, { 'content-type': 'text/javascript' }).end(path === '/entry.js' ? output[0].code : legacy)
       } else if (routes.has(path)) {
-        const asset = await routes.get(path).resource(new Request(url, { headers: req.headers }))
+        const asset = await routes.get(path).resource(new Request(url, { headers: req.headers }), ownerPeer)
         res.writeHead(asset.status, Object.fromEntries(asset.headers)).end(Buffer.from(await asset.arrayBuffer()))
       } else if (path.startsWith('/personal-spirit/api/')) {
-        await routes.get('/personal-spirit/api').handler(req, res)
+        await routes.get('/personal-spirit/api').handler(req, res, ownerPeer)
       } else res.writeHead(404).end()
     } catch (e) { errors.push(String(e)); res.destroy() }
   })

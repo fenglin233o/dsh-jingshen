@@ -1,3 +1,4 @@
+import { spiritFetch, requestId } from './web-client.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { VisionObservation } from './vision.ts'
 import type { VisionRoute } from './vision-model.ts'
@@ -33,8 +34,8 @@ type Props = {
 const isAuthorizedVideo = (source: Source) => source === 'video' || source === 'video-library'
 
 async function post<T>(route: string, data: unknown, options: { signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
-  const response = await fetch(apiPath + route, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-personal-spirit': '1' },
+  const response = await spiritFetch(apiPath + route, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify(data), keepalive: options.keepalive,
     signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(7000)]) : AbortSignal.timeout(7000),
   })
@@ -118,9 +119,9 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
   const [remote, setRemote] = useState('')
   const [libraryHost, setLibraryHost] = useState('upload.wikimedia.org')
   const video = useRef<HTMLVideoElement>(null)
-  const capture = useRef<Capture>()
+  const capture = useRef<Capture>(undefined)
   const generation = useRef(0)
-  const startingCapture = useRef<{ source: Source; controller: AbortController }>()
+  const startingCapture = useRef<{ source: Source; controller: AbortController }>(undefined)
   const pausedRef = useRef(paused)
   const inPhoneRef = useRef(inPhone)
   const wasCalling = useRef(callInProgress)
@@ -321,6 +322,14 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
     try {
       let selected = requested
       let tab: CapturedVideoControls | undefined
+      if (!isAuthorizedVideo(requested) && !navigator.mediaDevices) throw new Error('请使用 HTTPS 或本机回环地址，并允许浏览器访问画面。')
+      if (!isAuthorizedVideo(requested)) {
+        // A panel may have been left open on a device that has since signed out.
+        const fresh = await post<Capability>('/capability', {}, { signal: controller.signal })
+        if (canceled()) return
+        if (fresh.registration !== capability.registration || fresh.route.provider !== capability.route.provider ||
+          fresh.route.model !== capability.route.model) throw new Error('视觉服务已变更，请重新打开视觉选项。')
+      }
       if (requested === 'camera') {
         stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 640 }, height: { ideal: 480 } } })
       } else if (!isAuthorizedVideo(requested)) {
@@ -384,7 +393,7 @@ export function VisionControls({ paused = false, inPhone, callInProgress, open, 
       || Date.now() - value.lastCapturedAt > 3900 || element.readyState < 2) return setStatus('暂时没有新画面可发送。')
     const capturedAt = Date.now()
     try {
-      await post('/image', { token: value.token, requestId: crypto.randomUUID(), commandId: value.command?.id,
+      await post('/image', { token: value.token, requestId: requestId(), commandId: value.command?.id,
         capturedAt, data: jpeg(element, 800) },
         { signal: value.controller.signal })
       if (capture.current === value) setStatus('当前画面已发送到精神主会话。')

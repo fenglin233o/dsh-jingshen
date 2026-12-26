@@ -45,7 +45,7 @@ import { registerVision } from './vision.ts'
 
 export const name = 'dsh-jingshen'
 export const inject = ['agents', 'agentPresets', 'modelController', 'sessionController', 'sessionPersistence', 'workspaceRegistry',
-  'permissionPresets', 'tools', 'systemPrompt', 'webServer', 'llm', 'attachments']
+  'permissionPresets', 'tools', 'systemPrompt', 'webServer', 'connection', 'connection.authentication', 'llm', 'attachments']
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const runtimeMetadata = { version: String(JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version),
   runtimeHash: createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex') }
@@ -1151,11 +1151,11 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     disposers.push(registerHttp(ctx, app, mainId, {
       snapshot,
       voice,
-      expressionHttp: (req, res, path) => handleExpressionHttp(conversation, current, req, res, path),
+      expressionHttp: (req, res, path, access) => handleExpressionHttp(conversation, current, req, res, path, access),
       chat: async input => { await syncChat(); return { ...conversation.page(input), presence: chatPresence() } },
       postChat,
       currentModel: async () => (await resolve(mainId)).model.current() ?? null,
-      selectModel: selection => admin.selectModel(mainId, selection),
+      selectModel: (selection, signal) => admin.selectModel(mainId, selection, signal),
       mediation: (sessionId, messageId) => {
         const record = mediation?.record(sessionId, messageId)
         return { records: record ? [record] : [] }

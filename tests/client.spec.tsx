@@ -40,7 +40,8 @@ it('权限是明确提交的宿主动作，只在服务器确认后显示生效'
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/permissions')) {
       expect(init?.method).toBe('POST')
-      expect(init?.headers).toMatchObject({ 'x-personal-spirit': '1', 'content-type': 'application/json' })
+      expect(new Headers(init?.headers).get('x-personal-spirit')).toBe('1')
+      expect(new Headers(init?.headers).get('content-type')).toBe('application/json')
       expect(JSON.parse(String(init?.body))).toEqual({ mode: 'full' })
       return applied.promise
     }

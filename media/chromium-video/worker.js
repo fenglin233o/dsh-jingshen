@@ -47,7 +47,9 @@ async function selectTab(tab) {
   const { controller, target } = await chrome.storage.session.get(['controller', 'target'])
   if (loopback(url)) {
     const verified = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: async () => {
-      const response = await fetch('/personal-spirit/assets/fish/activity.png', { method: 'HEAD', credentials: 'same-origin' })
+      const asset = new URL('personal-spirit/assets/fish/activity.png', document.baseURI)
+      if (asset.origin !== location.origin) return false
+      const response = await fetch(asset, { method: 'HEAD', redirect: 'error', mode: 'same-origin', credentials: 'same-origin' })
       return response.ok && response.headers.get('content-type')?.startsWith('image/png')
     } })
     if (!verified[0]?.result) return updateBadge(tab.id, '?', '请打开运行着精神的本地 Harness')

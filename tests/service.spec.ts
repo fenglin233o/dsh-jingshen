@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PersonalService, workerId, type InitiativeRequest, type ServiceOptions, type Transport } from '../src/service.ts'
-import { sameOrigin } from '../src/http.ts'
+import { sameOrigin } from '../src/web-access.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); vi.useRealTimers() })
@@ -288,9 +288,9 @@ describe('SuperAgent核心上的个人任务', () => {
     expect(() => app.report(task.id, { state: 'ready', summary: '成果', question: '仍需要问本人' })).toThrow()
     expect(app.book.get(task.id).result).toBeUndefined(); expect(app.book.get(task.id).results).toEqual([])
   })
-  it('面板拒绝跨站写入及非回环Host', () => {
-    expect(sameOrigin({ headers: { host: '127.0.0.1:3080', 'x-personal-spirit': '1' } }, 3080)).toBe(true)
-    expect(sameOrigin({ headers: { host: '127.0.0.1:3080', origin: 'https://example.com', 'x-personal-spirit': '1' } }, 3080)).toBe(false)
-    expect(sameOrigin({ headers: { host: 'attacker.example:3080', 'x-personal-spirit': '1' } }, 3080)).toBe(false)
+  it('面板在宿主检查之外核对实际浏览器来源', () => {
+    expect(sameOrigin({ host: '127.0.0.1:3080', 'x-personal-spirit': '1' }, 'http:')).toBe(true)
+    expect(sameOrigin({ host: '127.0.0.1:3080', origin: 'https://example.com', 'x-personal-spirit': '1' }, 'http:')).toBe(false)
+    expect(sameOrigin({ host: 'attacker.example:3080', 'sec-fetch-site': 'cross-site', 'x-personal-spirit': '1' }, 'http:')).toBe(false)
   })
 })

@@ -31,6 +31,8 @@ function fixture() {
     target: { tabId: number; documentIds?: string[] }; func: (...values: never[]) => unknown; args?: unknown[]
   }) => {
     const tab = tabs.get(target.tabId)!
+    dom.reconfigure({ url: tab.url })
+    scope.location = window.location
     if (target.documentIds && !target.documentIds.includes(tab.documentId)) throw new Error('Chromium rejects a stale target document')
     scope.fetch = vi.fn(async () => ({ ok: tab.id === controller.id, headers: { get: () => 'image/png' } }))
     scope.scriptArgs = args

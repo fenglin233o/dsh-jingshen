@@ -1,3 +1,4 @@
+import { spiritPath } from './web-client.ts'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { choreography, expressionLimit, type ExpressionEvent, type ExpressionFeed, type Playback } from './expression-protocol.ts'
 
@@ -29,7 +30,7 @@ let decoded: Promise<void> | undefined
 function loadArtwork() {
   return decoded ??= Promise.all(['social', 'social-rest'].map(sheet => {
     const image = new Image()
-    image.src = '/personal-spirit/assets/fish/' + sheet + '.png'
+    image.src = spiritPath('/personal-spirit/assets/fish/' + sheet + '.png')
     return image.decode()
   })).then(() => {}).catch(error => { decoded = undefined; throw error })
 }
@@ -71,13 +72,13 @@ function readPlayed(key: string): string[] {
 
 /** A chat snapshot repairs a missed wake-up. Polling is only a transport, never the gesture clock.
  * Completing a gesture on one tab must not consume another tab's pending actions. */
-export function useExpressions(root: RefObject<HTMLElement>, mainId: string | undefined, feed: ExpressionFeed | undefined,
+export function useExpressions(root: RefObject<HTMLElement | null>, mainId: string | undefined, feed: ExpressionFeed | undefined,
   request: Request, refresh: () => void) {
   const revision = feed?.revision
   const scope = mainId && revision !== undefined ? JSON.stringify([mainId, revision]) : undefined
   const [active, setActive] = useState<{ scope: string; event: ExpressionEvent }>()
-  const accept = useRef<(feed: ExpressionFeed) => void>()
-  const finish = useRef<(event: ExpressionEvent, playback: Playback) => void>()
+  const accept = useRef<(feed: ExpressionFeed) => void>(undefined)
+  const finish = useRef<(event: ExpressionEvent, playback: Playback) => void>(undefined)
 
   useEffect(() => {
     if (!scope) return

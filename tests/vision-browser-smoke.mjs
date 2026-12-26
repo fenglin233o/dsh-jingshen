@@ -9,7 +9,8 @@
  *   --playwright /path/to/node_modules/playwright-core
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { certificates } from './fixtures/deployment.mjs'
+import { spawn } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:https'
@@ -20,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { installWebProfile } from './runtime-smoke.mjs'
+import { fixtureEntry, installWebProfile } from './runtime-smoke.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const args = new Map()
@@ -49,8 +50,7 @@ for (const directory of [state, join(snapshot, 'node_modules')]) mkdirSync(direc
 for (const entry of ['package.json', 'cordis.patch.yml', 'lib', 'src', 'upstream', 'scripts', 'marketplace', 'media']) {
   cpSync(join(packageSource, entry), join(snapshot, entry), { recursive: true })
 }
-// Cordis also discovers the declaring package of a file-based companion. Keep
-// the companion inside this snapshot so it cannot select the worktree client.
+// Read only the fixture modules and dependencies in this isolated snapshot.
 cpSync(here, join(snapshot, 'tests'), { recursive: true })
 symlinkSync(join(runtime, 'node_modules/@deepseek-ai'), join(snapshot, 'node_modules/@deepseek-ai'), 'dir')
 for (const entry of ['zod', 'proper-lockfile']) {
@@ -66,7 +66,7 @@ writeFileSync(join(profile, 'cordis.patch.yml'), [
   '- id: agent-default-model', '  config:', '    provider: spirit-fixture', '    model: fixture-one',
   '- id: llm-pi-ai', '  config:', '    providers: {}',
   ...['llm-deepseek', 'llm-deepseek-account', 'session-title-llm'].flatMap(id => [`- id: ${id}`, '  disabled: true']),
-  '- insert:', '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(join(snapshot, 'tests/runtime-smoke.mjs'))}`, '',
+  '- insert:', '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(fixtureEntry(scratch, join(snapshot, 'tests/runtime-smoke.mjs')))}`, '',
 ].join('\n'))
 const child = spawn(process.execPath, ['--import', join(snapshot,'tests/fixtures/cloud-wire.mjs'), binary,
   '--profile', 'spirit-vision', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
@@ -125,9 +125,9 @@ try {
     return response.ok && response.json()
   }, 'Spirit full mount', 40_000)
   const file = resolve(args.get('video'))
-  const key = join(scratch, 'fixture-key.pem'), cert = join(scratch, 'fixture-cert.pem')
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert,
-    '-days', '1', '-subj', '/CN=vision-media.test'], { stdio: 'ignore' })
+  const certHome = join(scratch,'chromium')
+  mkdirSync(certHome, { mode:0o700 })
+  const { cert, key } = certificates(certHome,'127.0.0.1')
   const firstVideo = readFileSync(file), secondVideo = readFileSync(resolve(args.get('second-video')))
   assert(!firstVideo.equals(secondVideo), 'Use two distinct test clips')
   const videoRequests = []
@@ -145,10 +145,11 @@ try {
   await new Promise(resolveListen => https.listen(0, '127.0.0.1', resolveListen))
   const mediaPort = https.address().port
   browser = await chromium.launch({ executablePath: args.get('chromium') ?? '/usr/bin/chromium', headless: true,
-    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--no-proxy-server',
+    env: { PATH:process.env.PATH, HOME:certHome, XDG_CONFIG_HOME:join(certHome,'.config'), XDG_DATA_HOME:join(certHome,'.local/share') },
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
       `--host-resolver-rules=MAP vision-media.test 127.0.0.1:${mediaPort}, MAP ungranted-media.test 127.0.0.1:${mediaPort}`,
       `--use-file-for-fake-video-capture=${resolve(args.get('camera'))}`] })
-  const context = await browser.newContext({ locale: 'zh-CN', permissions: ['camera', 'microphone'], ignoreHTTPSErrors: true })
+  const context = await browser.newContext({ locale: 'zh-CN', permissions: ['camera', 'microphone'] })
   await context.addCookies([{ name: 'vision_fixture', value: 'must-not-be-sent', domain: 'vision-media.test',
     path: '/', secure: true, sameSite: 'None' }])
   page = await context.newPage()

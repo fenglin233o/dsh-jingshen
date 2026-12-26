@@ -2,6 +2,12 @@
 
 0.5 的升级入口是管理员在宿主外独立运行的 `scripts/evolve.mjs`。普通模型调用没有切换整个安装的工具。只在已获授权的离线目录操作。本文的示例路径均为实验目录。
 
+## 从 0.5.0 到 0.5.1
+
+继续使用官方 0.3.0-rc.5，保留既有 `DSH_HOME`、`stateDir`、个人改造和启动方式。此补丁不改记忆数据格式。先停止写入并制作独立备份，在副本试装，确认旧会话、记忆依据和纠正历史、实践、意向与权限仍在。已有 profile 禁止重新套用默认配置。按原分发方式更新插件，再重启宿主并刷新浏览器，以免继续使用旧的绝对路径客户端。
+
+只用本机时无需改变监听地址。切换域名、端口、路径或 TLS 后，按[部署说明](DEPLOYMENT.md)重新核对登录、配对、审批、退出和采集授权。浏览器权限与 Cookie 受来源及路径限制。证书、私钥和代理配置在升级树外单独管理，演练请用隔离凭据和临时证书。不要把正式实例的凭据拿到测试域名。回退时恢复原启动参数、包和匹配的状态副本，旧版的本机限制随之恢复。
+
 ## 从何处起步
 
 对宿主和插件各准备三棵实际目录树。
@@ -38,7 +44,7 @@
     "live": "/lab/instance/spirit",
     "upstream": "/lab/build/spirit-new",
     "baselineRef": "v0.4.6",
-    "upstreamRef": "0.5.0 local candidate",
+    "upstreamRef": "0.5.1 local candidate",
     "ports": "/lab/reviewed/spirit",
     "decisions": []
   }
@@ -132,7 +138,7 @@ git archive v0.4.6 | tar -x -C /lab/v046
 npm ci
 npm run build
 mkdir /lab/new-spirit
-tar -xzf /lab/dsh-jingshen-0.5.0.tgz -C /lab/new-spirit
+tar -xzf /lab/dsh-jingshen-0.5.1.tgz -C /lab/new-spirit
 node tests/evolution-runtime.mjs /lab/old /lab/new /lab/v046 /lab/isolated-run /lab/new-spirit/package
 ```
 

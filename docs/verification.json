@@ -1,23 +1,24 @@
 {
   "package": "dsh-jingshen",
-  "packageVersion": "0.5.0",
+  "packageVersion": "0.5.1",
   "status": "controlled release validation",
   "date": "2026-12-26",
   "base": {
-    "public": "ae7b9d5bc771f760c0509253172846aca6d79b10",
-    "tag": "v0.4.6"
+    "public": "4102c32b20bbfa3ac076ebb8ef85321f700e8759",
+    "tag": "v0.5.0",
+    "tagCommit": "9acfa7ff42615fe91972df31b2de54266e6893c7"
   },
   "runtime": "@deepseek-ai/dsh@0.3.0-rc.5",
-  "node": "24.22.3",
+  "node": "26.15.1",
   "build": {
-    "client.js": "272eadee11fdefd578236950edad53d206d07dafed3c26c85d4ed33dc9120513",
-    "index.d.ts": "7a565201f46504f7457bceae3eceaab20e7fd194843e9182f01adf505ec162db",
-    "index.js": "f49ee1bdaa859a3283e082dbcb070e7b7fb7d54f864fcd8951ebe7bdf0abe881"
+    "client.js": "6b341d940f9ae6153321f0237b6e4f1765a4b6b8df8ca14ae2ec5655a29b054a",
+    "index.d.ts": "39997a3015b9198456820922538b157896c81febea8afb2a6321e3227b477a91",
+    "index.js": "4a0722efd599c6e91c08c768ca5e2572dabc28dcfd43b391989e7eb8f9c6c113"
   },
   "source": {
     "typecheck": true,
-    "vitestFiles": 26,
-    "vitestPassed": 298,
+    "vitestFiles": 27,
+    "vitestPassed": 303,
     "offlineEvolutionPassed": 6
   },
   "integration": {
@@ -33,7 +34,7 @@
     "presentation": 2
   },
   "media": "Synthetic signals and intercepted cloud responses only. No live inference or accuracy claim.",
-  "archiveEvidence": "release/0.5.0/verification-0.5.0.json on main records the separate archive hash, installation, media and dual upgrade checks.",
+  "archiveEvidence": "release/0.5.1/verification-0.5.1.json on main records separate package, upgrade and deployment checks.",
   "memory": {
     "tests": [
       "tests/recollection.spec.ts",
@@ -42,5 +43,14 @@
       "tests/evolution-browser.mjs"
     ],
     "scope": "Actual Web host and native MCP with deterministic protocol fixtures. No live inference, long-term judgment or subjective experience measured."
+  },
+  "npm": "12.2.3",
+  "tools": {
+    "typescript": "7.1.2",
+    "tsdown": "0.23.13",
+    "vitest": "5.1.2",
+    "jsdom": "31.3.0",
+    "react": "19.3.1",
+    "playwright": "1.66.1"
   }
 }

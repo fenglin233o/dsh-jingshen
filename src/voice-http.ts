@@ -1,3 +1,4 @@
+import type { OwnerRequest } from './web-access.ts'
 import { once } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { MAX_WAV_BYTES, PLAY_RATE, VOICE_PATH, type VoiceEvent } from './voice-protocol.ts'
@@ -32,16 +33,17 @@ const worklet = `class SpiritMic extends AudioWorkletProcessor {
 registerProcessor('spirit-mic', SpiritMic)`
 
 function json(res: ServerResponse, status: number, data: unknown): void {
+  if (res.destroyed || res.writableEnded) return
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   res.end(JSON.stringify(data))
 }
 
-function events(voice: VoiceService, res: ServerResponse, id: string): void {
+function events(voice: VoiceService, res: ServerResponse, id: string, access: OwnerRequest): void {
   res.setHeader('content-type', 'application/x-ndjson; charset=utf-8')
   res.setHeader('cache-control', 'no-store')
   res.setHeader('x-content-type-options', 'nosniff')
   const write = (event: VoiceEvent): void => {
-    if (res.writableEnded || res.destroyed) return
+    if (res.writableEnded || res.destroyed || !access.current()) return
     if (!res.write(JSON.stringify(event) + '\n') && res.writableLength > 256_000) res.destroy()
     if (event.type === 'closed') res.end()
   }
@@ -71,19 +73,25 @@ function key(url: URL, name: string, limit = 128): string {
 }
 
 /** Mounted under the existing Spirit owner's same-origin authenticated HTTP handler. */
-export async function handleVoiceHttp(voice: VoiceService, req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+export async function handleVoiceHttp(voice: VoiceService, req: IncomingMessage, res: ServerResponse, path: string, access: OwnerRequest): Promise<boolean> {
   if (!path.startsWith(VOICE_PATH + '/')) return false
   const action = `${req.method} ${path.slice(VOICE_PATH.length + 1)}`
   const url = new URL(req.url ?? '/', 'http://localhost')
   const caller = new AbortController()
   const close = () => caller.abort()
+  const signal = AbortSignal.any([caller.signal, access.signal])
+  const callId = url.searchParams.get('call')
+  if (callId && !voice.owns(callId, access.login)) {
+    json(res, 403, { error: '此连接未获该通话的授权。' })
+    return true
+  }
   res.once('close', close)
   try {
     if (action === 'GET status') json(res, 200, await voice.availability())
     else if (action === 'POST call') json(res, 201, await voice.open({
       consent: url.searchParams.get('consent') ?? undefined, input: url.searchParams.get('input') ?? undefined,
       output: url.searchParams.get('output') ?? undefined,
-    }))
+    }, access))
     else if (action === 'POST unmute') json(res, 200, voice.unmute(key(url, 'call')))
     else if (action === 'POST mute') {
       voice.mute(key(url, 'call'), key(url, 'grant'))
@@ -92,17 +100,20 @@ export async function handleVoiceHttp(voice: VoiceService, req: IncomingMessage,
     else if (action === 'GET worklet.js') {
       res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
       res.end(worklet)
-    } else if (action === 'GET events') events(voice, res, key(url, 'call'))
+    } else if (action === 'GET events') events(voice, res, key(url, 'call'), access)
     else if (action === 'POST audio') {
       const id = key(url, 'call'), requestId = key(url, 'request')
-      json(res, 200, await voice.input(id, requestId, await readAudio(req), caller.signal, key(url, 'grant')))
+      const audio = await readAudio(req)
+      if (!access.current()) return true
+      json(res, 200, await voice.input(id, requestId, audio, signal, key(url, 'grant')))
     } else if (action === 'GET speech') {
-      const stream = voice.speech(key(url, 'call'), key(url, 'message'), caller.signal)
+      const stream = voice.speech(key(url, 'call'), key(url, 'message'), signal)
       for await (const chunk of stream) {
+        if (!access.current()) return true
         if (!res.headersSent) {
           res.writeHead(200, { 'content-type': 'application/octet-stream', 'x-spirit-pcm-rate': String(PLAY_RATE), 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
         }
-        if (!res.write(chunk)) await once(res, 'drain', { signal: caller.signal })
+        if (!res.write(chunk)) await once(res, 'drain', { signal })
       }
       if (!res.headersSent) throw new Error('语音合成服务没有返回声音')
       res.end()
@@ -122,7 +133,7 @@ export async function handleVoiceHttp(voice: VoiceService, req: IncomingMessage,
       json(res, 200, { ok: true })
     } else json(res, 404, { error: '语音接口不存在' })
   } catch (error) {
-    if (caller.signal.aborted || res.destroyed) return true
+    if (signal.aborted || res.destroyed) return true
     if (res.headersSent) res.destroy()
     else json(res, 400, { error: error instanceof Error ? error.message : '语音请求失败' })
   } finally {

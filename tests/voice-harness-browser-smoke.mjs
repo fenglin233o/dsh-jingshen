@@ -1,6 +1,8 @@
 // Chromium + rc.5 real Web, real pi-ai, DeepSeek STT service and cloud provider, simulated cloud responses.
 // node tests/voice-harness-browser-smoke.mjs RUNTIME PLAYWRIGHT FRESH_SCRATCH [RELEASE.tgz]
 import assert from 'node:assert/strict'
+import { deployment } from './fixtures/deployment.mjs'
+import { verifyDeployment } from './deployment-browser.mjs'
 import { testLogin } from './host-login.mjs'
 let cookie
 import { spawn } from 'node:child_process'
@@ -10,7 +12,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { installWebProfile } from './runtime-smoke.mjs'
+import { fixtureEntry, installWebProfile } from './runtime-smoke.mjs'
 
 const [runtimeArg, playwright, scratchArg, packageArg] = process.argv.slice(2)
 assert(runtimeArg && playwright && scratchArg, 'Supply RUNTIME PLAYWRIGHT SCRATCH [BUILT_PACKAGE]')
@@ -28,6 +30,7 @@ assert(!existsSync(scratch), 'Use a fresh evidence directory')
 assert(['lib/client.js', 'lib/index.js'].every(entry => existsSync(join(source, entry))), 'Build Spirit first')
 
 const snapshot = join(scratch, 'package'), state = join(scratch, 'state')
+const mode = process.env.SPIRIT_DEPLOYMENT
 const home = join(scratch, 'home'), profileName = 'spirit-browser-media'
 const address = join(scratch, 'address.json'), token = randomBytes(32).toString('hex')
 mkdirSync(state, { recursive: true }); mkdirSync(join(snapshot, 'node_modules'), { recursive: true })
@@ -98,13 +101,15 @@ writeFileSync(join(profile, 'cordis.patch.yml'), [
   ...[['speech-to-text','dsh-experimental-speech-to-text'],['speech-to-text-deepseek','dsh-speech-to-text-deepseek']].flatMap(([id,name])=>[
     '    - id: ' + id, '      name: ' + JSON.stringify(join(runtime, 'node_modules/@deepseek-ai',name,'lib/index.js')),
     ...(id === 'speech-to-text' ? ['      config:', '        defaultProvider: deepseek-asr'] : [])]),
-  '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(join(snapshot, 'tests/runtime-smoke.mjs'))}`, '',
+  '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(fixtureEntry(scratch, join(snapshot, mode ? 'tests/fixtures/guest.mjs' : 'tests/runtime-smoke.mjs')))}`, '',
 ].join('\n'))
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => ['PATH','USER','LANG','SHELL','TMPDIR','XDG_DATA_HOME','XDG_CACHE_HOME'].includes(key)))
+const remote = mode ? await deployment(mode,scratch) : undefined
+const network = remote ? remote.fetchLocal : fetch
 const child = spawn(process.execPath, ['--import', join(snapshot,'tests/fixtures/cloud-wire.mjs'), binary,
-  '--profile', profileName, '--host', '127.0.0.1', '--port', '0', '--no-open'], {
+  '--profile', profileName, ...(remote?.flags ?? ['--host', '127.0.0.1', '--port', '0', '--no-open'])], {
   cwd: scratch, env: { ...env, HOME: home, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', SPIRIT_TEST_RUNTIME: runtime,
-    SPIRIT_TEST_TOKEN: token, SPIRIT_TEST_ADDRESS_FILE: address, SPIRIT_TEST_WIRE: wire,
+    SPIRIT_TEST_DEPLOYMENT:process.env.SPIRIT_TEST_PAIRING, SPIRIT_TEST_TOKEN: token, SPIRIT_TEST_ADDRESS_FILE: address, SPIRIT_TEST_WIRE: wire,
     FIXTURE_OPENAI: 'fixture-openai', DEEPSEEK_API_KEY: 'fixture-deepseek', BREEZE_API_KEY: 'fixture-breeze' },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
@@ -123,7 +128,7 @@ async function poll(check, label, timeout = 25_000) {
   throw new Error(`Timed out waiting for ${label}`)
 }
 const api = async (origin, path) => {
-  const response = await fetch(origin + path, { headers: { cookie, 'x-personal-spirit': '1', authorization: `Bearer ${token}` },
+  const response = await network(origin + path, { headers: { cookie, 'x-personal-spirit': '1', authorization: `Bearer ${token}` },
     signal: AbortSignal.timeout(5000) })
   return response.ok ? response.json() : undefined
 }
@@ -137,10 +142,35 @@ let browser, page, desktop
 try {
   const uri = await poll(() => {
     if (child.exitCode !== null) throw new Error('Harness exited before mounting')
-    return existsSync(address) && hostOutput.match(/dsh web: (http:\/\/[^\s]+)/)?.[1]
+    return existsSync(address) && hostOutput.match(/dsh web: (https?:\/\/[^\s]+)/)?.[1]
   }, 'Harness Web entry', 65_000)
-  const origin = new URL(uri).origin
-  cookie = await testLogin(uri, origin)
+  if (remote) {
+    assert(new URL(uri).origin + new URL(uri).pathname === remote.rootUrl, 'Host must announce the public address')
+    browser = await chromium.launch({ executablePath: process.env.SPIRIT_VOICE_SMOKE_CHROMIUM ?? '/usr/bin/chromium',
+      env:remote.browserEnv, headless:true, args:[...remote.chromiumFlags,'--use-fake-ui-for-media-stream',
+        '--use-fake-device-for-media-stream','--use-file-for-fake-audio-capture='+microphone.recording+'%noloop'] })
+  }
+  if (process.env.SPIRIT_TEST_PAIRING === '1') {
+    assert(remote)
+    await verifyDeployment({mode,remote,uri,browser,scratch,token,state,address,poll,recorded,archive:archive && digest(archive)})
+  } else await runMedia(uri)
+} catch (error) {
+  await page?.screenshot({ path: join(scratch,'browser-failure.png') }).catch(()=>{})
+  console.error('Browser evidence',scratch, errors, readWire().slice(-5))
+  throw new Error(String(error).replace(/token=[A-Za-z0-9_-]+/g, 'token=[redacted]'))
+} finally {
+  await browser?.close()
+  child.kill('SIGTERM')
+  remote?.close()
+}
+
+async function runMedia(uri) {
+  const origin = remote ? remote.rootUrl.slice(0,-1) : new URL(uri).origin
+  if (remote) {
+    const login = await network(uri)
+    assert.equal(login.status,303)
+    cookie = login.headers.getSetCookie()[0].split(';')[0]
+  } else cookie = await testLogin(uri, origin)
   const chat = () => api(origin, '/personal-spirit/api/chat')
   const { mainId } = await poll(chat, 'Spirit mounted', 40_000)
   const availability = await api(origin, '/personal-spirit/api/voice/status')
@@ -150,7 +180,7 @@ try {
   if (archive) for (const path of ['lib/index.js','lib/client.js','package.json']) {
     assert.equal(digest(join(profile,'node_modules','dsh-jingshen',path)),digest(join(snapshot,path)))
   }
-  browser = await chromium.launch({ executablePath: process.env.SPIRIT_VOICE_SMOKE_CHROMIUM ?? '/usr/bin/chromium',
+  browser ??= await chromium.launch({ executablePath: process.env.SPIRIT_VOICE_SMOKE_CHROMIUM ?? '/usr/bin/chromium',
     headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
       `--use-file-for-fake-audio-capture=${microphone.recording}%noloop`] })
   const setup = async options => {
@@ -241,6 +271,7 @@ try {
     page.on('pageerror', error => errors.push(String(error)))
     page.on('request', request => {
       const url = new URL(request.url())
+      if (remote) url.pathname = url.pathname.slice(remote.prefix.length-1)
       if (!url.pathname.startsWith('/personal-spirit/api/voice/')) return
       const endpoint = url.pathname.split('/').pop()
       if (endpoint === 'audio') postedWavs.push(request.postDataBuffer())
@@ -250,6 +281,7 @@ try {
     })
     page.on('response', response => {
       const url = new URL(response.url())
+      if (remote) url.pathname = url.pathname.slice(remote.prefix.length-1)
       if (url.pathname === '/personal-spirit/assets/voice/vad/fvad.wasm') {
         requests.push({ at: Date.now(), endpoint: 'fvad.wasm', stage: 'response',
           status: response.status(), contentType: response.headers()['content-type'] })
@@ -410,7 +442,7 @@ try {
   assert(recorded('text').some(r=>r.sawObservation))
   assert(recorded('review').length >= 5)
   const post = async (path, data) => {
-    const response = await fetch(origin + '/personal-spirit/api/' + path, {
+    const response = await network(origin + '/personal-spirit/api/' + path, {
       method: 'POST', headers: { cookie, 'x-personal-spirit':'1',
         'content-type': data instanceof Uint8Array ? 'audio/wav' : 'application/json' },
       body: data instanceof Uint8Array ? data : JSON.stringify(data) })
@@ -440,7 +472,7 @@ try {
   const current = await api(origin,'/personal-spirit/api/voice/status')
   assert.equal(current.input?.kind,'deepseek-asr',JSON.stringify(current))
   const { id } = await post('voice/call?' + new URLSearchParams({ consent:current.consent, input:current.input.kind }),{})
-  const events = await fetch(origin + '/personal-spirit/api/voice/events?call='+id,{ headers:{ cookie,'x-personal-spirit':'1' } })
+  const events = await network(origin + '/personal-spirit/api/voice/events?call='+id,{ headers:{ cookie,'x-personal-spirit':'1' } })
   const reader = events.body.getReader()
   await reader.read()
   const { grant } = await post('voice/unmute?call='+id,{})
@@ -453,7 +485,7 @@ try {
   assert.deepEqual(errors, [])
   const report = join(scratch,'report.json')
   writeFileSync(report, JSON.stringify({
-    passed:true, runtimeVersion, chromium:browser.version(), package:JSON.parse(readFileSync(join(snapshot,'package.json'))).version,
+    passed:true, deployment:mode ?? "loopback", runtimeVersion, chromium:browser.version(), package:JSON.parse(readFileSync(join(snapshot,'package.json'))).version,
     server:digest(join(snapshot,'lib/index.js')), client:digest(join(snapshot,'lib/client.js')), archive:archive && digest(archive),
     requests:readWire(), played:replies.length, interruptions:onlyRequests('interrupt').length,
     checks:['consent before recording','native audio PCM matches capture','observation separated from owner text',
@@ -462,11 +494,4 @@ try {
     scope:'Real Web, official pi-ai and speech plugins. Synthetic signals, simulated HTTP responses. No network inference or accuracy test.',
   }, null, 2))
   console.log(report)
-} catch (error) {
-  await page?.screenshot({ path: join(scratch,'browser-failure.png') }).catch(()=>{})
-  console.error('Browser evidence',scratch, errors, readWire().slice(-5))
-  throw error
-} finally {
-  await browser?.close()
-  child.kill('SIGTERM')
 }

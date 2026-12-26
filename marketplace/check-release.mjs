@@ -46,7 +46,11 @@ try {
   check(pack.status === 0, 'npm pack --dry-run --json --ignore-scripts failed.');
   let packSummary;
   if (pack.status === 0) {
-    const packed = JSON.parse(pack.stdout)[0];
+    const output = JSON.parse(pack.stdout);
+    const packed = Array.isArray(output) ? output[0] : output[manifest.name];
+    if (packed?.name !== manifest.name || packed.version !== manifest.version || !Array.isArray(packed.files)) {
+      throw new Error('Unexpected npm pack result for the requested package and version.');
+    }
     const names = new Set(packed.files.map(file => file.path));
     packSummary = { name: packed.name, version: packed.version, files: names.size, unpackedSize: packed.unpackedSize };
     const required = ['lib/index.js', 'lib/client.js', 'README.md', 'LICENSE', 'NOTICE', 'scripts/run.mjs', 'scripts/spirit-recover.mjs', 'scripts/evolve.mjs', 'scripts/state-schema.mjs', 'src/vision-model.ts', 'src/recollection.ts', 'src/practice.ts', 'docs/MEMORY.md', 'docs/verification.json', 'docs/EVOLUTION.md', ...patches.filter(path => typeof path === 'string').map(path => path.replace(/^\.\//, ''))];

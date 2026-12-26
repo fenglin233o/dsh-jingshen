@@ -1,6 +1,8 @@
 # 精神 · dsh-jingshen
 
-**精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。**0.5.0 适配 Harness 0.3.0-rc.5。** 使用 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。[下载安装包](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.0.tar.gz) · [更新说明](marketplace/release-notes.md) · [验收范围](docs/ACCEPTANCE.md)。已有实例请先读[双层升级与独立恢复](docs/EVOLUTION.md)。
+**精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。**0.5.1 适配 Harness 0.3.0-rc.5。** 使用 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。[下载安装包](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.1.tar.gz) · [更新说明](marketplace/release-notes.md) · [验收范围](docs/ACCEPTANCE.md)。已有实例请先读[双层升级与独立恢复](docs/EVOLUTION.md)。
+
+**0.5.1 支持从另一台设备使用小肥鱼。** 本机按原命令启动即可。在已登录设备的「设置 → 远程连接」里管理登录链接、设备配对与退出。批准配对会给予新设备完整的本人权限。有域名和证书时，可直接启用 Harness 原生 HTTPS。现有 HTTPS 代理也可以继续使用，支持挂载路径前缀。[四种部署示例与安全边界](docs/DEPLOYMENT.md)
 
 **0.5.0 重建了跨会话记忆。** 比如小肥鱼先前记下“善本可外借”，据此又记下“可以办理外借手续”。你在管理面板把前提纠正为“限馆内阅览”，下次问办理手续时，旧结论就会标明依据已改变。还能查到当初为什么那么说。没有依赖外借资格的馆藏目录照常可用。[判断怎样形成、受限和失效](docs/MEMORY.md)
 
@@ -33,7 +35,7 @@ dsh --profile jingshen --from-default-profile web --dump-config
 
 ### 建议：使用独立源码目录
 
-另开一个与 test-host、test-home、test-state 平级的 0.5.0 源码目录，在同一终端进入该目录构建并安装到自己的 profile。以下命令在该目录运行。
+另开一个与 test-host、test-home、test-state 平级的 0.5.1 源码目录，在同一终端进入该目录构建并安装到自己的 profile。以下命令在该目录运行。
 
 ```sh
 npm ci
@@ -53,14 +55,14 @@ node scripts/run.mjs --state-dir "$JINGSHEN_STATE_DIR" -- dsh --profile jingshen
 
 ### 安装已构建的包
 
-已完成上面的源码安装时可略过这一步。下载[预构建归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.0.tar.gz)，也可以在 [GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.0) 选择 Source code (tar.gz)。归档包含构建好的服务端和浏览器端，核对[校验清单](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.0/SHA256SUMS)后可直接安装。
+已完成上面的源码安装时可略过这一步。下载[预构建归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.1.tar.gz)，也可以在 [GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 选择 Source code (tar.gz)。归档包含构建好的服务端和浏览器端，核对[校验清单](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.1/SHA256SUMS)后可直接安装。
 
 ```sh
-dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.0.tar.gz
+dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.1.tar.gz
 dsh --profile jingshen --no-open
 ```
 
-如果使用标准安装包，把文件名换成 `dsh-jingshen-0.5.0.tgz`。标准包实测 8.41 MiB。解开上面的 v0.5.0 归档后，进入其中的项目目录执行 `npm pack --ignore-scripts` 即可得到标准包。复核使用 npm 11.19.1。GitHub 自动生成的归档可能重新压缩，可按[版本提交与入口摘要](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.0/verification-0.5.0.json)复核。
+如果使用标准安装包，把文件名换成 `dsh-jingshen-0.5.1.tgz`。解开上面的 v0.5.1 归档后，进入其中的项目目录执行 `npm pack --ignore-scripts` 即可得到标准包。复核使用 npm 12.2.3。GitHub 自动生成的归档可能重新压缩，可按[版本提交与入口摘要](https://github.com/fenglin233o/dsh-jingshen/blob/main/release/0.5.1/verification-0.5.1.json)复核。
 
 此方式可直接使用会话、主动意向、工具、记忆与改动功能。没有独立启动器时，需要进程重启的激活会明确返回 `restart-required`。插件内修改可以通过原生 Plugin Manager 触发重新加载；是否成功以宿主回执为准。需要长期修改源码时，建议使用上面的独立目录安装方式，避免修改包管理器的缓存副本。
 
@@ -89,7 +91,7 @@ dsh --profile jingshen --no-open
 
 如需朗读，在电话右上角的「语音选项」保存专用的 `BREEZE_API_KEY`，选择 Breeze 的「大肥鱼（迷糊版）」。只有接通后已交付的回复文字才会送往 Breeze。也可选择「仅字幕」。文本聊天无需麦克风、Breeze 或语音插件。[通话、凭据与费用](docs/MEDIA.md) · [官方试听](https://breezeblue.ai/zh/voice-library/dafeiyu-dreamy-girl-voice-v8yud7hz7c9q2)
 
-本版移除了随包识别和合成模型、本地推理运行时、设备朗读和旧语音服务器选项。旧 `JINGSHEN_ASR_*`、`SPIRIT_ASR_*`、`JINGSHEN_TTS_*`、`SPIRIT_TTS_*` 配置不再生效。不要把旧语音资产包覆盖到新目录。已安装的其他宿主插件、用户缓存和独立恢复副本保持原状。
+从 0.5.0 起移除了随包识别和合成模型、本地推理运行时、设备朗读和旧语音服务器选项。旧 `JINGSHEN_ASR_*`、`SPIRIT_ASR_*`、`JINGSHEN_TTS_*`、`SPIRIT_TTS_*` 配置不再生效。不要把旧语音资产包覆盖到新目录。已安装的其他宿主插件、用户缓存和独立恢复副本保持原状。
 
 面板提供两种真实权限模式：
 

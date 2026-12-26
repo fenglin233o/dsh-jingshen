@@ -1,9 +1,9 @@
+import { Context } from "@deepseek-ai/cordis";
 import s from "@deepseek-ai/schemastery";
 import { z } from "zod";
-import { Context } from "@deepseek-ai/cordis";
-declare const name = "dsh-jingshen";
-declare const inject: string[];
-interface SpiritConfig {
+export declare const name = "dsh-jingshen";
+export declare const inject: string[];
+export interface SpiritConfig {
   stateDir: string;
   openIntervalMinutes: number;
   concurrency: number;
@@ -11,8 +11,8 @@ interface SpiritConfig {
   sourceRoot: string;
   harnessSourceRoot: string;
 }
-declare const Config: s<Partial<SpiritConfig>, SpiritConfig>;
-declare const SessionsInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
+export declare const Config: s<Partial<SpiritConfig>, SpiritConfig>;
+export declare const SessionsInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
   action: z.ZodLiteral<"list">;
   limit: z.ZodOptional<z.ZodNumber>;
   offset: z.ZodOptional<z.ZodNumber>;
@@ -43,9 +43,9 @@ declare const SessionsInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
   text: z.ZodString;
   requestId: z.ZodOptional<z.ZodString>;
   mode: z.ZodDefault<z.ZodEnum<{
+    context: "context";
     queue: "queue";
     steer: "steer";
-    context: "context";
   }>>;
   reason: z.ZodString;
 }, z.core.$strict>, z.ZodObject<{
@@ -69,7 +69,7 @@ declare const SessionsInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
   action: z.ZodLiteral<"unwatch">;
   sessionId: z.ZodString;
 }, z.core.$strict>], "action">;
-declare const ChangeInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
+export declare const ChangeInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
   reason: z.ZodString;
   evidence: z.ZodDefault<z.ZodArray<z.ZodString>>;
   priorLimitations: z.ZodString;
@@ -113,5 +113,4 @@ declare const ChangeInput: z.ZodDiscriminatedUnion<[z.ZodObject<{
   id: z.ZodUUID;
   reason: z.ZodString;
 }, z.core.$strict>], "action">;
-declare function apply(ctx: Context, config: ReturnType<typeof Config>): Promise<void>;
-export { ChangeInput, Config, SessionsInput, SpiritConfig, apply, inject, name };
+export declare function apply(ctx: Context, config: ReturnType<typeof Config>): Promise<void>;

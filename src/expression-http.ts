@@ -1,3 +1,4 @@
+import type { OwnerRequest } from './web-access.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import type { OwnerControl } from './control.ts'
@@ -13,7 +14,7 @@ const receipt = z.object({
 
 /** Mounted behind the same owner-only, same-origin checks as chat. One outstanding wait per visible tab. */
 export async function handleExpressionHttp(conversation: Conversation, current: () => Pick<OwnerControl, 'revision' | 'state'>,
-  req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+  req: IncomingMessage, res: ServerResponse, path: string, access: OwnerRequest): Promise<boolean> {
   if (path !== '/personal-spirit/api/expressions') return false
   const send = (status: number, data: unknown) => {
     if (!res.destroyed && !res.writableEnded) {
@@ -36,7 +37,7 @@ export async function handleExpressionHttp(conversation: Conversation, current: 
       chunks.push(Buffer.from(chunk))
     }
     const { revision, id, ...playback } = receipt.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-    if (!allowed(revision)) return changed()
+    if (!access.current() || !allowed(revision)) return changed()
     return send(200, { accepted: conversation.confirmExpression(revision, id, playback) })
   }
   if (req.method !== 'GET') return send(405, { error: '请求方式不支持' })
@@ -61,6 +62,6 @@ export async function handleExpressionHttp(conversation: Conversation, current: 
     res.once('close', close)
     if (res.destroyed) close()
   })
-  if (reset || !allowed(revision)) return changed()
+  if (reset || !access.current() || !allowed(revision)) return changed()
   return send(200, conversation.expressions(revision))
 }

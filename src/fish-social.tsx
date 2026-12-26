@@ -1,3 +1,4 @@
+import { spiritPath } from './web-client.ts'
 import { useId } from 'react'
 import type { CSSProperties } from 'react'
 import type { ExpressionKind } from './expression-protocol.ts'
@@ -28,7 +29,7 @@ export function SocialGesture({ kind, speaking }: { kind: Action; speaking: bool
   // Crop before applying transforms. The silhouette can jump outside its cell without revealing a neighbour.
   const art = (open = !!pose.open) => <svg width="512" height="512" overflow="hidden">
     <image width="1536" height="1024" x={-512 * (pose.frame % 3)} y={-512 * Math.floor(pose.frame / 3)}
-      href={`/personal-spirit/assets/fish/${open ? 'social' : 'social-rest'}.png`} />
+      href={spiritPath(`/personal-spirit/assets/fish/${open ? 'social' : 'social-rest'}.png`)} />
   </svg>
   const head = kind === 'nod' || kind === 'shake'
   const eyelids = head || kind === 'wink' || kind === 'wave' || kind === 'thoughtful' || kind === 'heart'

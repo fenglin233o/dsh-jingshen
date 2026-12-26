@@ -1,3 +1,20 @@
+# 精神 0.5.1 · 本机与远程连接
+
+适配 DeepSeek Harness `0.3.0-rc.5`。在[本版归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.1.tar.gz)中已构建服务端和浏览器端，可直接交给 `dsh plugin`。使用 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。
+
+- 本机 Web 仍按原命令启动。可以用官方登录链接和设备配对从另一台设备进入，或在「设置 → 远程连接」退出指定设备。
+- 有自己的域名和证书时，可以直接使用 Harness 的 TLS 监听器。保留 HTTPS 反向代理支持。小肥鱼的请求、表情图片、摄像头、麦克风与人声检测资源跟随浏览器实际挂载目录。
+- 精神接口要求宿主确认当前本人身份。通话和画面授权绑定到发起它们的登录。设备退出会关闭该登录的共享和通话。原生审批、模型访问和本人权限设置继续按宿主政策执行。
+- 0.5.0 的跨会话记忆、实践、多模态、Breeze、MCP、IM 和双层恢复保留。未变更记忆库格式。
+
+**升级前**备份 `DSH_HOME`、状态目录及个人改造，先在副本演练。不要在已有 profile 上重新执行 `--from-default-profile`。批准配对即给予该设备本人完整权限。对外使用 HTTPS。证书申请、部署和续期由部署者负责。
+
+[安装](https://github.com/fenglin233o/dsh-jingshen/blob/v0.5.1/README.md) · [域名、TLS 和反代配置](https://github.com/fenglin233o/dsh-jingshen/blob/v0.5.1/docs/DEPLOYMENT.md) · [升级与回退](https://github.com/fenglin233o/dsh-jingshen/blob/v0.5.1/docs/EVOLUTION.md) · [验收范围](https://github.com/fenglin233o/dsh-jingshen/blob/v0.5.1/docs/ACCEPTANCE.md)
+
+隔离的 Linux 环境使用真实 rc.5 Web 和 Chromium、临时证书、合成信号与受控云端响应。未接入真实账号、生产域名、收费模型或私人媒体。
+
+---
+
 # 精神 0.5.0 · 记忆如何改变，通话怎样接入云端
 
 适配 DeepSeek Harness `0.3.0-rc.5`。需要 Node.js 24.22.3 以上的 24.x，或 26.13.1 及以上。先用独立的 Web profile 安装本版归档。

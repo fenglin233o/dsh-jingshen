@@ -10,6 +10,8 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const original = globalThis.fetch
 const words = ['你好，你听得见我吗？','Wait a moment. I have another question.', '帮我 check the calendar 然后告诉我几点']
 const replies = ['我们先把手上的资料放在一起。','先写下今天最重要的一件事。','听得见，我在这里。','Tell me your other question.', '我会 check the calendar，然后告诉你时间。']
+const issued = new Set()
+let pendingReply
 let reads = 0, answers = 0, tts = 0
 function output(text) {
   return { type: 'message', role: 'assistant', id: 'msg_' + randomUUID(), status: 'completed',
@@ -68,6 +70,23 @@ globalThis.fetch = async (input, init) => {
     if (JSON.stringify(body.input).includes('publicDraft')) {
       record('review')
       return stream(output(JSON.stringify({ disposition:'publish', reason: '本地协议测试。' })), body.model)
+    }
+    if (process.env.SPIRIT_TEST_DEPLOYMENT === '1') {
+      if (pendingReply) { const text=pendingReply; pendingReply=undefined; return stream(output(text),body.model) }
+      const message = JSON.stringify(body.input)
+      const actions = [
+        ['验收记忆','jingshen_memory',{name:'合成阅览室',statement:'合成测试仅在南馆办理',reason:'由本地模拟请求产生'}],
+        ['验收表情','jingshen_expression',{kind:'wave'}],
+        ...['拒绝','允许'].map(label=>['验收'+label,'jingshen_sessions',{action:'create',title:'临时'+label,
+          cwd:process.env.DSH_HOME+'/isolated-'+label,reason:'隔离测试的原生审批'}]),
+      ]
+      for (const [trigger,name,args] of actions) if(message.includes(trigger) && !issued.has(trigger)) {
+        issued.add(trigger)
+        pendingReply = trigger+'已响应'
+        record('call',{name})
+        return stream({type:'function_call',name,arguments:JSON.stringify(args),call_id:'call_'+randomUUID(),
+          id:'fc_'+randomUUID(),status:'completed'},body.model)
+      }
     }
     record('text', { sawObservation: JSON.stringify(body).includes('合成测试提示音') })
     return stream(output(replies[answers++] ?? '测试完成。'),body.model)

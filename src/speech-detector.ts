@@ -1,3 +1,4 @@
+import { spiritPath } from './web-client.ts'
 // libfvad consumes 20 ms of signed mono PCM. Keep full-rate microphone samples
 // for transcription and use a separate 16 kHz buffer for speech detection.
 interface VadModule {
@@ -19,7 +20,7 @@ export interface SpeechDetector {
 let modulePromise: Promise<VadModule> | undefined
 
 export async function createSpeechDetector(): Promise<SpeechDetector> {
-  const script = new URL('/personal-spirit/assets/voice/vad/fvad.js', window.location.href)
+  const script = new URL(spiritPath('/personal-spirit/assets/voice/vad/fvad.js'), window.location.href)
   modulePromise ??= import(script.href).then(module => module.default({
     locateFile: (file: string) => new URL(file, script).href,
   }) as Promise<VadModule>).catch(error => { modulePromise = undefined; throw error })

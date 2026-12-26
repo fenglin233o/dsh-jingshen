@@ -1,3 +1,4 @@
+import { spiritFetch, requestId } from './web-client.ts'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { MediaIcon } from './media-icons.tsx'
 import { encodeVoiceWav, PcmPlayer, SpeechGate } from './voice-audio.ts'
@@ -98,10 +99,8 @@ function breezeError(error: unknown): { message: string; pause: boolean } {
 }
 
 export async function voiceFetch(action: string, params: Record<string, string> = {}, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers)
-  headers.set('x-personal-spirit', '1')
   const query = new URLSearchParams(params).toString()
-  const response = await fetch(`${VOICE_PATH}/${action}${query ? '?' + query : ''}`, { credentials: 'same-origin', ...init, headers })
+  const response = await spiritFetch(`${VOICE_PATH}/${action}${query ? '?' + query : ''}`, init)
   if (response.ok) return response
   const error = await response.json().catch(() => ({})) as { error?: string; code?: string }
   throw new VoiceRequestError(error.error ?? '语音连接失败', response.status, error.code)
@@ -306,7 +305,7 @@ export class VoiceTransport {
     const capture = call.capture
     if (!capture?.grant) return
     const grant = capture.grant
-    const id = crypto.randomUUID()
+    const id = requestId()
     const audio = encodeVoiceWav(frames, call.context.sampleRate)
     call.framesPending++
     this.update({ error: undefined }, 'transcribing')
@@ -341,8 +340,14 @@ export class VoiceTransport {
     this.update({ microphoneOpening: true, error: undefined })
     let detector: SpeechDetector | undefined
     let stream: MediaStream | undefined
+    const unavailable = '请使用支持录音的浏览器，通过 HTTPS 或本机回环地址打开。'
     try {
-      if (!navigator.mediaDevices?.getUserMedia || !call.context.audioWorklet) throw new Error('当前浏览器不支持此页面的麦克风录音')
+      if (!navigator.mediaDevices?.getUserMedia || !call.context.audioWorklet) throw new Error(unavailable)
+      // The events stream can lag logout. Check the bound call before prompting.
+      const status = await voiceFetch('status', { call: call.id! }, { signal: capture.stop.signal })
+      const input = await status.json() as VoiceAvailability
+      if (this.call !== call || call.micEpoch !== epoch) return
+      if (!input.active || !input.input) throw new Error('语音服务已变化')
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false } })
       if (this.call !== call || call.micEpoch !== epoch) { stream.getTracks().forEach(track => track.stop()); return }
       call.openingStream = stream
@@ -383,7 +388,7 @@ export class VoiceTransport {
         this.releaseMic(call)
         stream?.getTracks().forEach(track => track.stop())
         const reason = error instanceof DOMException && error.name === 'NotAllowedError' ? '未获得麦克风权限'
-          : error instanceof Error && error.message === '人声检测未能加载，请重新开麦' ? error.message : '无法打开麦克风'
+          : error instanceof Error && [unavailable, '人声检测未能加载，请重新开麦'].includes(error.message) ? error.message : '无法打开麦克风'
         this.update({ listening: false, microphoneOpening: false, error: reason }, this.restingPhase(call))
       }
     }

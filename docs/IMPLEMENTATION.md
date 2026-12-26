@@ -1,6 +1,10 @@
 # 实现与验证记录
 
-本包为 `dsh-jingshen` 0.5.0，唯一目标宿主为 DeepSeek Harness **0.3.0-rc.5**。当前验证范围为 Linux 本地 Web。0.2.0 在 rc.3 上的记录作为升级基线保留在 [0.2.0 验证档案](https://github.com/fenglin233o/dsh-jingshen/blob/v0.2.0/docs/verification.json)。
+本包为 `dsh-jingshen` 0.5.1，唯一目标宿主为 DeepSeek Harness **0.3.0-rc.5**。已验证 Linux 本机、非回环直连、原生 TLS 与带路径前缀的 HTTPS 代理。见[部署边界](DEPLOYMENT.md)。0.2.0 在 rc.3 上的记录作为升级基线保留在 [0.2.0 验证档案](https://github.com/fenglin233o/dsh-jingshen/blob/v0.2.0/docs/verification.json)。
+
+## Web 入口
+
+`src/web-access.ts` 统一管理宿主登录、来源核验和撤销。`src/http.ts` 与 `src/vision.ts` 的前缀分别注册，采用相同的本人检查。`src/fish-assets.ts` 对每个资源的登录身份另做检查。`src/web-client.ts` 根据当前页面目录为 UI、通话、视觉与资源定位。`remote.models` 用于宿主的原生模型目录。授权设置以及原生敏感操作仍需通过原有策略和审批。登录链接、配对凭据和证书均由宿主管理，精神不保存这些凭据。
 
 ## SuperAgent 基底与改造范围
 
@@ -65,7 +69,7 @@ node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite 
 node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite memory --scratch /绝对路径/通讯窗记忆测试目录
 node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite world --scratch /绝对路径/连接器测试目录
 node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite presentation --scratch /绝对路径/表情测试目录
-node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite presentation --archive /绝对路径/dsh-jingshen-0.5.0.tgz --scratch /绝对路径/安装测试目录
+node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite presentation --archive /绝对路径/dsh-jingshen-0.5.1.tgz --scratch /绝对路径/安装测试目录
 ```
 
 `memory`、`world` 和 `presentation` 可加同样的 `--archive` 参数，使用官方 CLI 实装归档。通讯窗和表情测试使用 Playwright 及 Chromium。记忆对照与局限见[判断如何变化](MEMORY.md)。
@@ -76,4 +80,4 @@ node tests/runtime-smoke.mjs --runtime /绝对路径/临时运行环境 --suite 
 
 ## 验证结果
 
-本次见 [0.5.0 实际验收](ACCEPTANCE.md)。0.4.6 的历史结果见[旧版记录](verification-0.4.6.json)。0.4.5 的自主表达和跨会话交付见[上版验收记录](verification-0.4.5.json)。
+本次见 [0.5.1 实际验收](ACCEPTANCE.md)。0.4.6 的历史结果见[旧版记录](verification-0.4.6.json)。0.4.5 的自主表达和跨会话交付见[上版验收记录](verification-0.4.5.json)。
