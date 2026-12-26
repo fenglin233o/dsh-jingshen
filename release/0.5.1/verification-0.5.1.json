@@ -1,0 +1,349 @@
+{
+  "package": "dsh-jingshen@0.5.1",
+  "release": "v0.5.1",
+  "commit": "5d6bb812cdb17bf607ff386f50f0f5366b1abc0a",
+  "tree": "21ea396672375c25253ca8d2ef80927d72e18a65",
+  "previousCommit": "4102c32b20bbfa3ac076ebb8ef85321f700e8759",
+  "environment": {
+    "system": "Linux",
+    "node": "26.15.1",
+    "npm": "12.2.3",
+    "githubCLI": "2.108.0",
+    "tools": {
+      "typescript": "7.1.2",
+      "tsdown": "0.23.13",
+      "vitest": "5.1.2",
+      "jsdom": "31.3.0",
+      "react": "19.3.1",
+      "playwright": "1.66.1"
+    },
+    "alsoCheckedNode": "24.22.3",
+    "webHost": "@deepseek-ai/dsh@0.3.0-rc.5",
+    "chromium": "156.0.8078.79"
+  },
+  "scope": "Official Host with disposable profiles and independent browser sessions. Private IPv4 interface, test-only DNS, local CA trusted only in isolated Chromium profiles. Synthetic media, scripted provider responses, local MCP and simulated IM. No live accounts, physical devices, real public DNS or certificate renewal, production installations or paid inference.",
+  "build": {
+    "client.js": "6b341d940f9ae6153321f0237b6e4f1765a4b6b8df8ca14ae2ec5655a29b054a",
+    "index.d.ts": "39997a3015b9198456820922538b157896c81febea8afb2a6321e3227b477a91",
+    "index.js": "4a0722efd599c6e91c08c768ca5e2572dabc28dcfd43b391989e7eb8f9c6c113"
+  },
+  "sourceTests": {
+    "typecheck": true,
+    "vitestFiles": 27,
+    "vitestPassed": 303,
+    "offlineEvolutionPassed": 6
+  },
+  "runtimeSuites": {
+    "default": 29,
+    "activation": 1,
+    "approval-ui": 5,
+    "chat": 6,
+    "voice": 1,
+    "open-activity": 5,
+    "mediation": 15,
+    "memory": 3,
+    "world": 8,
+    "presentation": 2
+  },
+  "standardPackage": {
+    "name": "dsh-jingshen-0.5.1.tgz",
+    "version": "0.5.1",
+    "files": 254,
+    "unpackedSize": 11039599,
+    "bytes": 8836344,
+    "sha256": "ac4e3e51fce7dc40e4f9cd0368681d9c5c78302e1c0a824a1fc96e735e72bd9d",
+    "cleanArchiveRebuildIdentical": true
+  },
+  "installedSuites": {
+    "memory": 3,
+    "world": 8,
+    "presentation": 3
+  },
+  "browserDeploymentChecks": {
+    "http": [
+      "Host login link, browser Cookie and authenticated chat",
+      "real cross-site browser POST rejected",
+      "anonymous 401 and non-owner 403 across 21 routes, wrong authority, scheme, origin, Fetch Metadata and missing marker",
+      "independent browser paired by owner in Remote Connection settings",
+      "paired fish chat and model change in both directions",
+      "paired browser paused, resumed, corrected live memory and exported the new state",
+      "fish expression received and acknowledged",
+      "native approval over WebSocket, real rejected and accepted isolated workspace operations",
+      "plain HTTP remains an insecure context with capture unavailable",
+      "device logout rejects the old cookie and leaves the first device signed in",
+      "signed expiry terminates a pending read and the Host rejects all covered routes after expiry or revocation"
+    ],
+    "tls": [
+      "Host login link, browser Cookie and authenticated chat",
+      "real cross-site browser POST rejected",
+      "anonymous 401 and non-owner 403 across 21 routes, wrong authority, scheme, origin, Fetch Metadata and missing marker",
+      "independent browser paired by owner in Remote Connection settings",
+      "paired fish chat and model change in both directions",
+      "paired browser paused, resumed, corrected live memory and exported the new state",
+      "fish expression received and acknowledged",
+      "native approval over WebSocket, real rejected and accepted isolated workspace operations",
+      "camera and microphone active, second owner cannot reuse media grants",
+      "device logout rejects the old cookie and leaves the first device signed in",
+      "revocation closed the active camera and microphone",
+      "signed expiry terminates a pending read and the Host rejects all covered routes after expiry or revocation"
+    ],
+    "proxy": [
+      "Host login link, browser Cookie and authenticated chat",
+      "real cross-site browser POST rejected",
+      "anonymous 401 and non-owner 403 across 21 routes, wrong authority, scheme, origin, Fetch Metadata and missing marker",
+      "independent browser paired by owner in Remote Connection settings",
+      "paired fish chat and model change in both directions",
+      "paired browser paused, resumed, corrected live memory and exported the new state",
+      "fish expression received and acknowledged",
+      "native approval over WebSocket, real rejected and accepted isolated workspace operations",
+      "camera and microphone active, second owner cannot reuse media grants",
+      "device logout rejects the old cookie and leaves the first device signed in",
+      "revocation closed the active camera and microphone",
+      "signed expiry terminates a pending read and the Host rejects all covered routes after expiry or revocation"
+    ]
+  },
+  "rootProxy": {
+    "mount": "/",
+    "sameChecksAs": "proxy",
+    "fixtureChange": "mount path only"
+  },
+  "controls": {
+    "negativePrincipal": "test provider with a non-owner principal only",
+    "expiry": "isolated Host process clock advanced by 31 days, signed cookies verified by rc.5",
+    "proxyPrefix": "/lab/ui/",
+    "certificateVerification": true
+  },
+  "media": {
+    "tls": {
+      "played": 3,
+      "interruptions": 2,
+      "checks": [
+        "consent before recording",
+        "native audio PCM matches capture",
+        "observation separated from owner text",
+        "mute, hangup and reconnect",
+        "one and two image inputs",
+        "model change aborts camera and pending audio",
+        "official DeepSeek ASR multipart WAV matches capture",
+        "mobile layout",
+        "Breeze playback and barge-in"
+      ],
+      "payloadCounts": {
+        "astra-pcm": 4,
+        "image": 2,
+        "deepseek-asr": 1,
+        "breeze": 3,
+        "aborted": 1
+      }
+    },
+    "proxy": {
+      "played": 3,
+      "interruptions": 2,
+      "checks": [
+        "consent before recording",
+        "native audio PCM matches capture",
+        "observation separated from owner text",
+        "mute, hangup and reconnect",
+        "one and two image inputs",
+        "model change aborts camera and pending audio",
+        "official DeepSeek ASR multipart WAV matches capture",
+        "mobile layout",
+        "Breeze playback and barge-in"
+      ],
+      "payloadCounts": {
+        "astra-pcm": 4,
+        "image": 2,
+        "deepseek-asr": 1,
+        "breeze": 3,
+        "aborted": 1
+      }
+    },
+    "loopback": {
+      "played": 3,
+      "interruptions": 2,
+      "checks": [
+        "consent before recording",
+        "native audio PCM matches capture",
+        "observation separated from owner text",
+        "mute, hangup and reconnect",
+        "one and two image inputs",
+        "model change aborts camera and pending audio",
+        "official DeepSeek ASR multipart WAV matches capture",
+        "mobile layout",
+        "Breeze playback and barge-in"
+      ],
+      "payloadCounts": {
+        "astra-pcm": 4,
+        "image": 2,
+        "deepseek-asr": 1,
+        "breeze": 3,
+        "aborted": 1
+      }
+    }
+  },
+  "vision": {
+    "passed": true,
+    "visionControlsOnlyInPhone": true,
+    "pauseStoppedTracks": true,
+    "minimizingStoppedCameraTracks": true,
+    "leavingPhoneStoppedCameraTracks": true,
+    "hangingUpStoppedCameraTracks": true,
+    "closingPageEndedLease": true
+  },
+  "upgrade": {
+    "from046": {
+      "boot": [
+        {
+          "phase": "original",
+          "bundledSpeech": true,
+          "host": "0.2.2-rc.5",
+          "plugin": "0.4.6",
+          "startup": [
+            "harness-old",
+            "spirit-old"
+          ],
+          "sameMain": true,
+          "sameMemoryAndProvenance": true,
+          "keptIntent": true,
+          "cancelledAbsent": true
+        },
+        {
+          "phase": "upgraded",
+          "bundledSpeech": false,
+          "host": "0.3.0-rc.5",
+          "plugin": "0.5.1",
+          "startup": [
+            "harness-ported",
+            "spirit-ported"
+          ],
+          "sameMain": true,
+          "sameMemoryAndProvenance": true,
+          "keptIntent": true,
+          "cancelledAbsent": true
+        },
+        {
+          "phase": "restored",
+          "bundledSpeech": true,
+          "host": "0.2.2-rc.5",
+          "plugin": "0.4.6",
+          "startup": [
+            "harness-old",
+            "spirit-old"
+          ],
+          "sameMain": true,
+          "sameMemoryAndProvenance": true,
+          "keptIntent": true,
+          "cancelledAbsent": true
+        }
+      ],
+      "migration": {
+        "from": 0,
+        "to": 1,
+        "memory": {
+          "from": 0,
+          "to": 1
+        }
+      },
+      "browser": {
+        "version": "156.0.8078.79",
+        "management": true,
+        "desktopCorrection": true,
+        "mobileWithdrawal": true,
+        "cancelAndForget": true
+      },
+      "memory": {
+        "retainedOriginalRows": 5,
+        "staleBasisBlocked": true,
+        "sameStatementWithoutThatBasisStillUsable": true,
+        "proposalUnconfirmed": true
+      },
+      "retainedAfter": 1
+    },
+    "from050": {
+      "before": {
+        "memory": 17,
+        "meaning": 16,
+        "material": 24,
+        "encounter": 3,
+        "practice": 4,
+        "execution": 11,
+        "autonomy_intent": 1,
+        "autonomy_intent_history": 2
+      },
+      "results": [
+        {
+          "ok": true,
+          "count": 16,
+          "mode": "full"
+        },
+        {
+          "ok": true,
+          "count": 16,
+          "mode": "full"
+        }
+      ],
+      "originalRowsUnchanged": true
+    },
+    "testInput": {
+      "source": "release package files",
+      "matchingFiles": 254,
+      "verifiedVersion": "0.5.1"
+    }
+  },
+  "additionalChecks": {
+    "localTagPreview": {
+      "name": "local-source.tar.gz",
+      "bytes": 8884011,
+      "sha256": "ccf5c3dc8fcbaad763b05a228129b1511b6a4f20d92987d0d95d3c6638d686fc"
+    },
+    "expressionBrowserObservations": 11,
+    "node24InstalledMemory": 3,
+    "sourceSuiteChecks": 75,
+    "retries": "During concurrent runs, a proxy chat reply did not become visible in time, a TLS media wait timed out and the local tag preview DOM observer did not see all three expressions. The same packages and assertions were run again in fresh profiles. These results do not establish load capacity."
+  },
+  "githubArchive": {
+    "name": "dsh-jingshen-0.5.1.tar.gz",
+    "bytes": 8883406,
+    "sha256": "c86be4c3484030b76f8124a9b0c5ab40fc64e95d33cd0d7a46c39b64151695bb",
+    "treeFiles": 270,
+    "matchingGitTree": true,
+    "standardRepackIdentical": true,
+    "installedMemory": true,
+    "tls": [
+      "Host login link, browser Cookie and authenticated chat",
+      "real cross-site browser POST rejected",
+      "anonymous 401 and non-owner 403 across 21 routes, wrong authority, scheme, origin, Fetch Metadata and missing marker",
+      "independent browser paired by owner in Remote Connection settings",
+      "paired fish chat and model change in both directions",
+      "paired browser paused, resumed, corrected live memory and exported the new state",
+      "fish expression received and acknowledged",
+      "native approval over WebSocket, real rejected and accepted isolated workspace operations",
+      "camera and microphone active, second owner cannot reuse media grants",
+      "device logout rejects the old cookie and leaves the first device signed in",
+      "revocation closed the active camera and microphone",
+      "signed expiry terminates a pending read and the Host rejects all covered routes after expiry or revocation"
+    ],
+    "proxyMedia": {
+      "played": 3,
+      "interruptions": 2,
+      "checks": [
+        "consent before recording",
+        "native audio PCM matches capture",
+        "observation separated from owner text",
+        "mute, hangup and reconnect",
+        "one and two image inputs",
+        "model change aborts camera and pending audio",
+        "official DeepSeek ASR multipart WAV matches capture",
+        "mobile layout",
+        "Breeze playback and barge-in"
+      ],
+      "payloadCounts": {
+        "astra-pcm": 4,
+        "image": 2,
+        "deepseek-asr": 1,
+        "breeze": 3,
+        "aborted": 1
+      }
+    }
+  }
+}
