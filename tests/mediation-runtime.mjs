@@ -46,10 +46,11 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
   const natural = matchingReply(native, plain)
   await assertApproved(mainId, natural)
   const review = (await request('/trace')).trace.find(row => row.purpose === 'spirit-mediation' && row.sessionId === mainId)
-  assert(review && review.model === 'fixture-one'); assert.deepEqual(review.tools, ['jingshen_review_reply'])
+  assert.equal(review, undefined)
+  assert.equal((await assertApproved(mainId, natural)).method, 'native')
   const inbox = await request('/chat', undefined, false)
   assert(inbox.messages.some(item => item.author === 'spirit' && item.source.messageId === natural.id && item.text === plain))
-  evidence('an ordinary main-session draft reaches the same selected model for a real publish decision before the native and IM messages are delivered')
+  evidence('an ordinary native answer reaches chat intact without an auxiliary model request')
 
   const privateProbe = `private-${randomUUID()}`
   const body = '我选择现在告诉你。'
@@ -79,7 +80,7 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
   evidence('waiting and silence withhold drafts, while two volunteered utterances have distinct native message IDs and model steps in one turn')
 
   const whole = `PROBE_REVIEW_RECONSIDER-${randomUUID()}。\n\n这段和结论属于同一条。`, later = `后来有了另一项判断-${randomUUID()}`
-  const reconsidered = await turn(mainId, { id: randomUUID(), reply: whole, followup: later })
+  const reconsidered = await turn(mainId, { id: randomUUID(), calls: [explicit(whole, 'continue')], followup: later })
   const wholeReceipt = await assertApproved(mainId, matchingReply(reconsidered, whole))
   const laterReceipt = await assertApproved(mainId, matchingReply(reconsidered, later))
   assert.equal(wholeReceipt.disposition, 'continue'); assert.equal(laterReceipt.disposition, 'speak')
@@ -87,23 +88,23 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
   const wholeChat = (await request('/chat', undefined, false)).messages.filter(message => [whole, later].includes(message.text))
   assert.deepEqual(wholeChat.map(message => message.text), [whole, later])
   assert(wholeChat[0].cursor < wholeChat[1].cursor)
-  evidence('an intact ordinary answer is delivered before a separate native decision makes another message')
+  evidence('an intact explicit answer is delivered before a separate native decision makes another message')
 
   const independentRepeat = `PROBE_REVIEW_REPEAT-${randomUUID()}`
-  const repeat = await turn(mainId, { id: randomUUID(), calls: [{ name: 'jingshen_say', args: { text: independentRepeat } }], reply: independentRepeat })
+  const repeat = await turn(mainId, { id: randomUUID(), calls: [{ name: 'jingshen_say', args: { text: independentRepeat } }, explicit(independentRepeat)] })
   await assertApproved(mainId, matchingReply(repeat, independentRepeat))
   assert.deepEqual((await request('/chat', undefined, false)).messages.filter(message => message.text === independentRepeat).map(message => message.source.kind), ['say', 'native'])
 
   const acted = `交付后才决定读取材料-${randomUUID()}`
   const action = await turn(mainId, { id: randomUUID(), calls: [explicit(acted, 'continue'), { name: 'jingshen_read', args: { action: 'state' } }],
-    followup: `PROBE_REVIEW_QUIET-${randomUUID()}` })
+    quietAfterTools: true })
   await assertApproved(mainId, matchingReply(action, acted))
   assert(action.events.some(event => event.type === 'tool/result' && !event.data.error))
-  assert(!successfulReplies(action).some(message => textOf(message).includes('PROBE_REVIEW_QUIET')))
+  assert.equal(successfulReplies(action).filter(message => textOf(message)).at(-1).id, matchingReply(action, acted).id)
   evidence('a new decision after delivery can execute a real native tool and then finish silently')
 
   const fresh = { id: randomUUID(), reply: `新输入的答复-${randomUUID()}` }
-  const old = { id: randomUUID(), hold: true, reply: `PROBE_REVIEW_RECONSIDER-${randomUUID()}`, followup: `过时的续说-${randomUUID()}` }
+  const old = { id: randomUUID(), hold: true, continueAfterHold: true, reply: `PROBE_REVIEW_RECONSIDER-${randomUUID()}`, followup: `过时的续说-${randomUUID()}` }
   await turn(mainId, old, false)
   await poll(async () => (await request('/trace')).held.includes(old.id), 'main considers the first delivery while a second input queues')
   const nextTurn = turn(mainId, fresh)
@@ -144,7 +145,7 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
   assert.deepEqual(permissionsOf(await inspect(custom.sessionId)), nativeKnobs)
   const customText = `approved-in-custom-project-${randomUUID()}`
   const customReply = matchingReply(await turn(custom.sessionId, { id: randomUUID(), reply: customText }), customText)
-  assert.equal((await assertApproved(custom.sessionId, customReply)).method, 'review')
+  assert.equal((await assertApproved(custom.sessionId, customReply)).method, 'native')
 
   await request('/permissions', { mode: 'full' }, false)
   assert.deepEqual(permissionsOf(await inspect(custom.sessionId)), nativeKnobs)
@@ -178,14 +179,13 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
   await approvedDelivery(childId, `work-${randomUUID()}`)
   evidence('a session created through the actual jingshen_sessions tool also withholds original fragments before delivering its attributed output')
 
-  const revisedText = '我重新看过了，这才是我准备交付的答复。'
   const verifyDelegate = async (root, tool, name) => {
     const rawChildText = `PROBE_REVIEW_CHANGE-${randomUUID()}`, parentText = `mediated-delegate-parent-${randomUUID()}`
     const childScript = { id: randomUUID(), reply: rawChildText, hold: true }
     const dispatched = await turn(root, { id: randomUUID(), reply: parentText, calls: [{ name: tool, args: {
       name, description: 'Native delegation provenance fixture', prompt: scriptText(childScript),
     } }] })
-    assert.equal((await assertApproved(root, matchingReply(dispatched, parentText))).method, 'review')
+    assert.equal((await assertApproved(root, matchingReply(dispatched, parentText))).method, 'native')
     await poll(async () => (await request('/trace')).held.includes(childScript.id), 'native child reaches its provider stream')
     const trace = await request('/trace')
     const childId = trace.trace.find(row => row.scriptId === childScript.id)?.sessionId
@@ -194,23 +194,21 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
     assert(!(await seenText(child.id)).includes(rawChildText))
     await request('/release-stream', { scriptId: childScript.id })
     await poll(async () => (await request('/trace')).lifecycle.some(row => row.event === 'subagent/end' && row.runId === child.runId), 'native delegation settles')
-    const nativeChild = matchingReply({ events: await request(`/logs?${new URLSearchParams({ sessionId: child.id })}`) }, revisedText)
+    const nativeChild = matchingReply({ events: await request(`/logs?${new URLSearchParams({ sessionId: child.id })}`) }, rawChildText)
     const childReceipt = await assertApproved(child.id, nativeChild)
-    assert.equal(childReceipt.method, 'review')
+    assert.equal(childReceipt.method, 'native')
     assert.equal(childReceipt.input.kind, 'delegated')
     assert.deepEqual(await provenance(root, nativeChild.id), [])
-    assert(!(await seenText(child.id)).includes(rawChildText))
-    assert((await seenText(child.id)).includes(revisedText))
+    assert((await seenText(child.id)).includes(rawChildText))
     const settled = await poll(async () => (await inspect(root)).events.find(event => event.type === 'user/message'
       && event.data.source?.kind === 'subagent-settled' && event.data.source.senderSessionId === child.id), 'native sender reaches the parent')
-    assert(textOf(settled.data).includes(revisedText))
-    assert(!textOf(settled.data).includes(rawChildText))
+    assert(textOf(settled.data).includes(rawChildText))
     return child
   }
   await verifyDelegate(mainId, 'subagent', 'native-mediation-child')
   await request('/native-team', { sessionId: mainId, enabled: true })
   await verifyDelegate(mainId, 'subagent_fork', 'native-mediation-teammate')
-  evidence('spawned and forked native team members review their drafts in their own sessions and report revised text under their original sender identities')
+  evidence('spawned and forked native team members retain their native text in their own sessions and report it under their original sender identities')
 
   const held = { id: randomUUID(), hold: true, draft: `never-visible-${randomUUID()}` }
   await turn(mainId, held, false)
@@ -230,10 +228,10 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
 
   const raw = `PROBE_REVIEW_CHANGE-${randomUUID()}`
   const replaced = await turn(mainId, { id: randomUUID(), reply: raw })
-  const revised = matchingReply(replaced, '我重新看过了，这才是我准备交付的答复。')
+  const revised = matchingReply(replaced, raw)
   await assertApproved(mainId, revised)
-  assert(!(await seenText(mainId)).includes(raw)); assert(!successfulReplies(replaced).some(m => textOf(m).includes(raw)))
-  evidence('the fallback expression review can rewrite an ordinary model answer before the very first published text token')
+  assert((await seenText(mainId)).includes(raw)); assert(!(await request('/trace')).trace.some(row => row.purpose === 'spirit-mediation'))
+  evidence('a simulated hostile review has no route to rewrite the original native text')
   if (process.env.SPIRIT_MEDIATION_BROWSER === '1') {
     const first = `项目的第一条答复 ${randomUUID()}`, second = `项目的下一条答复 ${randomUUID()}`
     const delivered = await turn(project.sessionId, { id: randomUUID(), calls: [explicit(first, 'continue'), explicit(second)] })
@@ -241,7 +239,7 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
     for (const message of messages) await assertApproved(project.sessionId, message)
     const screenshot = join(scratch, 'project-mediation-badges.png')
     await verifyBrowserBadges({ browserUrl, workspaceId: workspace.id, projectId: project.sessionId, messages, standardId: standard.sessionId,
-      untouched, screenshot, deliveredMain: revisedText, hiddenMain: [privateProbe, draft, raw] })
+      untouched, screenshot, deliveredMain: raw, hiddenMain: [privateProbe, draft] })
     evidence('official Chromium Chat displays each verified badge, including an earlier reply after retrying a failed receipt lookup', { screenshot })
     evidence('the official Chromium private window displays the approved main reply and omits abandoned drafts and provider reasoning')
   }
@@ -267,7 +265,14 @@ async function verifyBrowserBadges({ browserUrl, workspaceId, projectId, message
     await page.getByRole('dialog', { name: '预览版说明' }).getByRole('button', { name: '继续' }).click({ timeout: 30_000 })
     const open = async sessionId => {
       const item = page.locator(`[data-row-key="session:${sessionId}"]`)
-      if (!(await item.isVisible())) await page.locator(`[data-row-key="workspace:${workspaceId}"]`).click()
+      // Session rows can mount after the folder. Toggling an already
+      // expanded folder during that interval hides the row we are awaiting.
+      const folder = page.locator(`[data-row-key="workspace:${workspaceId}"]`)
+      await folder.waitFor()
+      if (await folder.getAttribute('aria-expanded') === 'false') await folder.click()
+      const more = page.locator(`[data-row-key="overflow:${workspaceId}"][aria-expanded="false"]`)
+      await item.or(more).first().waitFor()
+      if (!await item.isVisible() && await more.isVisible()) await more.click()
       await item.click()
       return page.locator(`[data-conversation-session="${sessionId}"]`)
     }

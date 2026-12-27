@@ -3,12 +3,16 @@ import { AudioUnavailable, changed } from './cloud-audio.ts'
 import type { MediaRoute } from './media-route.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import type { GenerateOptions, StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
+import { sameRoute } from './vision-model.ts'
+import { callStream, holdImage, questionImage, SpeechFrames, type SpeechFrame, type SpokenQuestion } from './voice-vision.ts'
 import { MAX_WAV_BYTES, RECORD_RATE, speechLanguage, type VoiceAvailability, type VoiceDelivery, type VoiceEvent, type VoiceMessage } from './voice-protocol.ts'
 import { VoiceProviderDiscovery, type VoiceProviders } from './voice-providers.ts'
 import type { VoiceCut, VoiceSource } from './voice-native.ts'
 
 export interface VoiceOptions {
   ctx: Context
+  mainId?: string
   checkActive(): void
   selected?(): MediaRoute | undefined
   submit(input: { requestId: string; text: string }, signal: AbortSignal, accepted: (id: string) => void): Promise<unknown>
@@ -16,7 +20,8 @@ export interface VoiceOptions {
   cutGeneration?(cut: VoiceCut): void
 }
 type PublishedMessage = VoiceMessage & { source?: VoiceSource }
-type CallDelivery = VoiceDelivery & { source?: VoiceSource; breezeRequested?: boolean }
+type CallDelivery = VoiceDelivery & { source?: VoiceSource; breezeRequested?: boolean; detach?: () => void }
+type Recipient = { call?: string; scene?: AbortSignal }
 type Call = {
   id: string
   providers: VoiceProviders
@@ -33,11 +38,12 @@ type Call = {
   playback?: { sequence: number; abort: AbortController }
   media?: { id: string; finish: () => void }
   transcription?: AbortSignal
-  mic?: { id: string; stop: AbortController }
+  mic?: { id: string; stop: AbortController; signal: AbortSignal; frames: SpeechFrames }
   heard?: { source: string; sound: string; at: number; owner?: string }
   seen: Set<string>
   check(): void
 }
+type Question = SpokenQuestion & { heard?: Call['heard']; input: NonNullable<VoiceAvailability['input']>['kind'] }
 const MAX_MESSAGES = 32
 const MAX_PENDING_BYTES = 8 * 1024 * 1024
 const messageBytes = (message: VoiceDelivery) => 128 + 2 * (message.id.length + message.text.length)
@@ -82,6 +88,11 @@ function* breezeChunks(text: string): Iterable<string> {
 /** Voice belongs to the currently joined call and only observes committed delivery. */
 export class VoiceService {
   private readonly calls = new Map<string, Call>()
+  private readonly queued = new Map<string, Question>()
+  private current?: { turn: number; questions: Question[]; target: Recipient; dispatched?: AbortSignal }
+  // Chat synchronization can complete after turn/end or even after another window has connected.
+  // Keep only delivery addresses here, never the pictures themselves.
+  private readonly recipients = new Map<number, Recipient>()
   private readonly providers: VoiceProviderDiscovery
   private closed = false
   private generation: string = randomUUID()
@@ -109,6 +120,74 @@ export class VoiceService {
     return [...this.calls.values()].flatMap(call => call.heard && Date.now() - call.heard.at < 60_000 ? [call.heard] : [])
   }
 
+  /** Called only for the main agent's admitted user messages, never from a transcript or summary. */
+  admit(turn: number, messages: readonly UserMessage[]) {
+    if (this.current && this.current.turn !== turn) this.finish(this.current.turn)
+    if (this.current) this.current.dispatched = undefined
+    const questions: Question[] = []
+    for (const message of messages) {
+      if (message.source.kind !== 'user' || Object.hasOwn(message.source, 'principal')) continue
+      const question = this.queued.get(message.id)
+      if (question) {
+        questions.push(question)
+        this.queued.delete(message.id)
+      }
+    }
+    if (!questions.length) return
+    // rc.1 normally claims one next-turn prompt. If steering or another extension batches prompts
+    // across different calls/grants, the transcript stays in chat but no call inherits another's media.
+    const first = questions[0]!
+    const mixed = questions.some(q => q.signal !== first.signal)
+      || this.current && this.current.questions[0]?.signal !== first.signal
+    if (this.current) this.finish(turn)
+    const target: Recipient = mixed ? {} : { call: first.call }
+    if (mixed) for (const question of questions) question.release?.()
+    this.current = { turn, questions: mixed ? [] : questions, target }
+    this.recipients.set(turn, target)
+    if (this.recipients.size > 256) this.recipients.delete(this.recipients.keys().next().value!)
+  }
+
+  finish(turn: number) {
+    if (this.current?.turn !== turn) return
+    for (const question of this.current.questions) question.release?.()
+    this.current = undefined
+  }
+
+  assertDelivery(turn: number) {
+    if (this.current?.turn === turn && this.current.dispatched?.aborted) throw new Error('本次回复所依据的通话画面已撤回。')
+  }
+
+  canObserve(scene: AbortSignal) {
+    return !this.current || this.current.questions.some(q => questionImage(q)?.signal === scene)
+  }
+
+  /** Expose only the state belonging to this open turn. Later recordings may already be queued. */
+  context() {
+    return this.current?.questions.map(question => {
+      const active = !question.signal.aborted, frame = questionImage(question)
+      const heard = active && question.heard && Date.now() - question.heard.at < 60_000 ? question.heard : undefined
+      return { input: question.input, active, ...(heard && { heard }),
+        picture: frame ? { source: frame.source, seq: frame.time.seq, capturedAt: frame.time.capturedAt } : null }
+    })
+  }
+
+  stream(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
+    const current = this.current
+    if (!current?.questions.some(q => q.frame) || options.purpose || !this.options.mainId || options.sessionId !== this.options.mainId) return next()
+    return callStream(this.options.ctx, options, current.questions, next,
+      ownerMessageId => this.options.cutGeneration?.({ ownerMessageId, revoked: true }),
+      scene => { current.dispatched = current.target.scene = scene })
+  }
+
+  video(id: string, login: AbortSignal, speech?: { grant: string; request: string }) {
+    const call = this.requireCall(id), mic = call.mic
+    if (!this.owns(id, login) || !call.receive || speech && (!mic || mic.id !== speech.grant || call.seen.has(speech.request))) {
+      throw new Error('此连接未获本次通话授权。')
+    }
+    return { id, signal: call.abort.signal,
+      stage: (frame: SpeechFrame, data: string) => !!speech && !!mic && !call.seen.has(speech.request)
+        && sameRoute(this.options.selected?.(), frame.route) && mic.frames.stage(speech.request, frame, data) }
+  }
 
   constructor(private readonly options: VoiceOptions) { this.providers = new VoiceProviderDiscovery(options.ctx) }
 
@@ -179,7 +258,11 @@ export class VoiceService {
   delivered(message: PublishedMessage): void {
     if (!message.id || !message.text.trim()) return
     try { this.requireActive() } catch { return }
+    const target = message.source?.turn !== undefined && message.source.sessionId === this.options.mainId
+      ? this.recipients.get(message.source.turn) : undefined
+    if (target?.scene?.aborted) return
     for (const call of this.calls.values()) {
+      if (target && target.call !== call.id) continue
       if (!call.receive || call.messages.has(message.id) || call.recent.has(message.id)) continue
       const delivery = { id: message.id, text: message.text, tone: message.tone, sequence: ++call.sequence }
       call.pendingBytes += messageBytes(delivery)
@@ -187,7 +270,21 @@ export class VoiceService {
         this.hangup(call.id, '待朗读消息过多，通话已挂断')
         continue
       }
-      call.messages.set(message.id, { ...delivery, source: message.source })
+      const queued: CallDelivery = { ...delivery, source: message.source }
+      call.messages.set(message.id, queued)
+      if (target?.scene) {
+        const scene = target.scene
+        const withdraw = () => {
+          if (call.messages.get(queued.id) !== queued || call.abort.signal.aborted) return
+          if (call.playback?.sequence === queued.sequence) call.playback.abort.abort()
+          if (call.media?.id === queued.id) this.finishMedia(call)
+          this.retire(call, queued)
+          try { call.receive?.({ type: 'withdrawn', id: queued.id }) }
+          catch { this.hangup(call.id, '连接已断开') }
+        }
+        scene.addEventListener('abort', withdraw, { once: true, signal: call.abort.signal })
+        queued.detach = () => scene.removeEventListener('abort', withdraw)
+      }
       try { call.receive({ type: 'speech', message: delivery }) }
       catch { this.hangup(call.id, '连接已断开') }
     }
@@ -197,7 +294,8 @@ export class VoiceService {
     const call = this.requireCall(id)
     if (!call.receive || !call.providers.input) throw new Error('当前通话没有授权语音输入')
     call.mic?.stop.abort()
-    call.mic = { id: randomUUID(), stop: new AbortController() }
+    const stop = new AbortController(), signal = AbortSignal.any([call.abort.signal, stop.signal])
+    call.mic = { id: randomUUID(), stop, signal, frames: new SpeechFrames(signal) }
     return { grant: call.mic.id }
   }
 
@@ -217,21 +315,48 @@ export class VoiceService {
     if (call.seen.has(requestId)) throw new Error('录音已提交，不重复发送')
     if (call.seen.size >= 4096) throw new Error('请重新接通后再发言')
     call.seen.add(requestId)
-    const signal = AbortSignal.any([call.abort.signal, call.mic.stop.signal, caller, AbortSignal.timeout(60_000)])
+    const mic = call.mic
+    const signal = AbortSignal.any([mic.signal, caller, AbortSignal.timeout(60_000)])
     call.transcription = signal
     const input = call.providers.input
     try {
       signal.throwIfAborted()
-      const result = await input.hear(audio, signal)
+      const photo = await mic.frames.take(requestId, this.options.ctx, signal)
+      signal.throwIfAborted()
+      this.requireCall(id)
+      const joint = input.info.kind === 'native-audio' && photo && photo.frame.current() ? photo : undefined
+      const hearing = joint ? AbortSignal.any([signal, joint.frame.signal]) : signal
+      // Revoking a camera cancels the joint request, not the independent microphone grant.
+      let result
+      try {
+        result = await input.hear(audio, hearing, joint?.data)
+        hearing.throwIfAborted()
+      } catch (error) {
+        if (joint?.frame.signal.aborted && !signal.aborted) return { text: '', sceneEnded: true }
+        throw error
+      }
       signal.throwIfAborted()
       this.requireCall(id)
       const text = result.text.trim()
       const sound = result.sound?.trim()
       call.heard = sound ? { source: input.info.model, sound, at: Date.now() } : undefined
       if (/<unk>/iu.test(text) || !/[\p{L}\p{N}]/u.test(text)) return { text: '', sound }
-      await this.options.submit({ requestId: `voice:${requestId}`, text }, signal, messageId => {
+      // Identical browser request ids on a later connection must not claim an older chat receipt.
+      const receipt = createHash('sha256').update(JSON.stringify([id, requestId])).digest('hex')
+      await this.options.submit({ requestId: `voice:${receipt}`, text }, signal, messageId => {
         if (signal.aborted) return
         if (call.heard) call.heard.owner = messageId
+        const question: Question = { owner: messageId, input: input.info.kind, call: id, signal: mic.signal, heard: call.heard }
+        if (photo) {
+          mic.frames.remember(photo.frame)
+          holdImage(question, photo.frame)
+        }
+        this.queued.set(messageId, question)
+        if (this.queued.size > 128) {
+          const oldest = this.queued.values().next().value!
+          oldest.release?.()
+          this.queued.delete(oldest.owner)
+        }
         call.inputs.set(requestId, messageId)
         const oldest = call.inputs.keys().next()
         if (call.inputs.size > MAX_MESSAGES && !oldest.done) call.inputs.delete(oldest.value)
@@ -300,6 +425,8 @@ export class VoiceService {
   }
 
   private retire(call: Call, message: CallDelivery): void {
+    message.detach?.()
+    message.detach = undefined
     call.messages.delete(message.id)
     call.pendingBytes -= messageBytes(message)
     call.recent.set(message.id, { ...message, text: '' })

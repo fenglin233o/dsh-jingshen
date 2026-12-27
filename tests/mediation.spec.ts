@@ -1,29 +1,26 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BlockAssembler, createUserMessage, ToolCallId, type ContentBlock, type GenerateOptions, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { BlockAssembler, createUserMessage, ToolCallId, type ContentBlock, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Store } from '../upstream/src/app/store.ts'
-import { Mediation, replyToolName, reviewToolName, sayToolName } from '../src/mediation.ts'
+import { Mediation, replyToolName, sayToolName } from '../src/mediation.ts'
 
 const sessionId = 'actual-session', native = { provider: 'provider', model: 'resolved-model' }
 const owner = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '本人在原生回合发言' }] })
 const cleanup: (() => void)[] = []
 afterEach(() => cleanup.splice(0).reverse().forEach(dispose => dispose()))
 
-function fixture(authorize = vi.fn(), review = vi.fn(async function* (_options: GenerateOptions) {
-  yield* block(0, tool(reviewToolName, { disposition: 'publish', reason: '复核后选择原样表达' }))
-  yield finish('tool-calls')
-}), main = false) {
+function fixture(authorize = vi.fn(), main = false) {
   const directory = mkdtempSync(join(tmpdir(), 'spirit-mediation-')), store = new Store(join(directory, 'state.sqlite'))
-  const mediation = new Mediation(store, review, main ? sessionId : undefined)
+  const mediation = new Mediation(store, main ? sessionId : undefined)
   cleanup.push(() => { store.close(); rmSync(directory, { recursive: true, force: true }) })
   const admit = (step = 1, turn = 1, messages: readonly UserMessage[] = step === 1 ? [owner] : []) => mediation.admit({
-    sessionId, startSeq: turn * 100, turn, step, messages, authorize, practice: () => ({ outlook: '从原始证据判断' }),
+    sessionId, startSeq: turn * 100, turn, step, messages, authorize,
   })
   admit()
-  return { mediation, admit, authorize, review }
+  return { mediation, admit, authorize }
 }
 
 const tool = (name: string, args: object, id = name): ContentBlock => ({ type: 'tool-call', id: ToolCallId(id), name, arguments: JSON.stringify(args) })
@@ -63,8 +60,8 @@ it('withholds every chunk when the provider disconnects without a terminal event
   expect(mediation.records(sessionId)).toEqual([])
 })
 
-it('reviews complete plain text in the actual conversation before native delivery and may keep it exactly', async () => {
-  const { mediation, authorize, review } = fixture()
+it('commits the single native answer only after the terminal event, with the same provider and message ID', async () => {
+  const { mediation, authorize } = fixture()
   const terminal = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
   const published: StreamChunk[] = []
   const consumed = (async () => {
@@ -81,34 +78,24 @@ it('reviews complete plain text in the actual conversation before native deliver
   terminal.resolve(); await consumed
   const message = settle(mediation, published)
   expect(authorize).toHaveBeenCalled()
-  expect(review).toHaveBeenCalledTimes(1)
-  expect(review).toHaveBeenCalledWith(expect.objectContaining({ ...native, sessionId, purpose: 'spirit-mediation', tools: [expect.objectContaining({ name: reviewToolName })] }))
-  expect(review.mock.calls[0]?.[0].messages[0]?.content[0]).toMatchObject({ text: JSON.stringify({ input: 'owner',
-    currentQuestion: '本人在原生回合发言', practice: { outlook: '从原始证据判断' }, publicDraft: '我会原样收到的直接回答。' }) })
-  expect(mediation.record(sessionId, message.id)).toMatchObject({ source: 'spirit', disposition: 'speak', method: 'review', reason: '复核后选择原样表达', text: '我会原样收到的直接回答。',
+  expect(mediation.record(sessionId, message.id)).toMatchObject({ source: 'spirit', disposition: 'speak', method: 'native', nativeFinish: 'stop', text: '我会原样收到的直接回答。',
     input: { kind: 'owner', messageId: owner.id }, startSeq: 100, eventSeq: 110, turn: 1, step: 1 })
   expect(mediation.record('unrelated-session', message.id)).toBeUndefined()
 })
 
-it('accepts a single fenced decision from text providers and withholds prose surrounding one', async () => {
-  const decision = JSON.stringify({ disposition: 'publish', reason: '这句可以直接交付。' })
-  const fence = String.fromCharCode(96).repeat(3)
-  const review = vi.fn(async function* (_options: GenerateOptions) {
-    const prefix = review.mock.calls.length === 1 ? '' : 'Here is another answer.\n'
-    yield* block(0, text(prefix + fence + 'json\n' + decision + '\n' + fence))
-    yield finish()
-  })
-  const { mediation, admit } = fixture(vi.fn(), review)
-  const first = settle(mediation, await generate(mediation, [...block(0, text('第一条正文')), finish()]))
-  expect(mediation.record(sessionId, first.id)).toMatchObject({ disposition: 'speak', text: '第一条正文' })
-  admit(2)
-  const second = settle(mediation, await generate(mediation, [...block(0, text('第二条正文')), finish()]), { step: 2 })
-  expect(second.content).toEqual([])
-  expect(mediation.approvedReply(sessionId, second.id)).toBeUndefined()
+it('does not turn tool-step drafts into claims and keeps provider IDs, usage and tool continuation', async () => {
+  const { mediation } = fixture()
+  const call = tool('read', { file_path: 'input.txt' })
+  const usage: StreamChunk = { type: 'usage', usage: { inputTokens: 40, outputTokens: 20, cacheReadTokens: 50 } }
+  const response = await generate(mediation, [...block(0, text('已经读完')), ...block(1, call), usage, finish('tool-calls')])
+  expect(settle(mediation, response).content).toEqual([call])
+  expect(response).toContainEqual(usage)
+  expect(response.at(-1)).toMatchObject(finish('tool-calls'))
+  expect(mediation.records(sessionId)).toEqual([])
 })
 
 it('publishes only explicitly selected prose and keeps ordinary calls and native provider replay alignment', async () => {
-  const { mediation, review } = fixture(), call = tool('bash', { command: 'read-public-thing' })
+  const { mediation } = fixture(), call = tool('bash', { command: 'read-public-thing' })
   const reasoning = { type: 'reasoning' as const, text: 'PRIVATE-nonpublic-provider-block' }
   const reply = tool('jingshen_reply', { disposition: 'speak', text: '可见正文', tone: 'gentle', reason: '公开理由' })
   const terminal: StreamChunk = { type: 'finish', reason: { kind: 'tool-calls' }, replayState: {
@@ -127,7 +114,6 @@ it('publishes only explicitly selected prose and keeps ordinary calls and native
   expect(mediation.approvedReply(sessionId, message.id)).toEqual({ tone: 'gentle' })
   expect(mediation.record(sessionId, message.id)).toMatchObject({ text: '可见正文', reason: '公开理由' })
   expect(JSON.stringify(mediation.records(sessionId))).not.toContain('PRIVATE')
-  expect(review).not.toHaveBeenCalled()
 })
 
 it.each(['wait', 'silent'] as const)('withholds %s and the follow-up prose after a real tool, with no fabricated message', async disposition => {
@@ -165,53 +151,41 @@ it('continues via a separately sourced native follow-up step only after the prio
   expect(mediation.records(sessionId).map(({ disposition, input }) => [disposition, input.kind])).toEqual([['speak', 'owner'], ['continue', 'owner']])
 })
 
-it('lets the main model reconsider after every delivery without a count or text-based ceiling', async () => {
-  const { mediation, admit } = fixture(vi.fn(), undefined, true)
-  const ids = new Set<string>()
-  for (let step = 1; step <= 11; step++) {
-    const emitted = await generate(mediation, [...block(0, tool(replyToolName, { disposition: 'continue', text: '同一句可以再次成立。' })), finish('tool-calls')])
-    expect(mediation.takeContinuation(sessionId, 1)).toBeUndefined()
+it('bounds automatic main continuation, preserves the final body and does not limit tool work', async () => {
+  const { mediation, admit } = fixture(vi.fn(), true)
+  for (let step = 1; step <= 9; step++) {
+    const emitted = await generate(mediation, [...block(0, tool(replyToolName, { disposition: 'continue', text: '第' + step + '条' })), finish('tool-calls')])
     const receipt = settle(mediation, emitted, { step })
-    expect(mediation.record(sessionId, receipt.id)).toMatchObject({ disposition: 'continue', step, text: '同一句可以再次成立。' })
-    ids.add(receipt.id)
+    expect(mediation.record(sessionId, receipt.id)).toMatchObject({ disposition: step === 9 ? 'speak' : 'continue', step })
     const next = mediation.takeContinuation(sessionId, 1)
-    expect(next?.content[0]).toMatchObject({ text: expect.stringContaining('自主决定行动、等待、安静结束或另发一条') })
-    admit(step + 1, 1, [next!])
+    if (step < 9) {
+      expect(next?.content[0]).toMatchObject({ text: expect.stringContaining('自主决定行动') })
+      admit(step + 1, 1, [next!])
+    } else expect(next).toBeUndefined()
   }
-  const work = tool('spirit_read', { action: 'state' })
-  const last = settle(mediation, await generate(mediation, [...block(0, work), finish('tool-calls')]), { step: 12 })
-  expect(last.content).toEqual([work])
-  expect(mediation.takeContinuation(sessionId, 1)).toBeUndefined()
-  expect(ids.size).toBe(11)
 })
 
-it('lets the main review commit an intact draft, then reconsider using the actual prior delivery', async () => {
-  const complete = '本次的完整答复。\n\n下一段与前面一起交付。'
-  const review = vi.fn(async function* (_options: GenerateOptions) {
-    const choice = review.mock.calls.length === 1 ? { disposition: 'publish', reconsider: true, reason: '交付完整消息后再判断' }
-      : { disposition: 'silent', reason: '这次没有新话要说' }
-    yield* block(0, tool(reviewToolName, choice))
-    yield finish('tool-calls')
-  })
-  const { mediation, admit } = fixture(vi.fn(), review, true)
-  const first = await generate(mediation, [...block(0, text('本次的完整答复。')), ...block(1, text('\n\n下一段与前面一起交付。')), finish()])
+it('a structured action commitment gives the same admitted native turn one opportunity to act', async () => {
+  const { mediation, admit } = fixture(vi.fn(), true)
+  const act = tool(replyToolName, { disposition: 'act', reason: '核对资料' })
+  const first = settle(mediation, await generate(mediation, [...block(0, act), finish('tool-calls')]))
+  expect(first.content).toEqual([])
+  const notice = mediation.takeContinuation(sessionId, 1)!
+  expect(notice.source.kind).toBe('spirit-mediation')
+  admit(2, 1, [notice])
+  settle(mediation, await generate(mediation, [...block(0, act), finish('tool-calls')]), { step: 2 })
   expect(mediation.takeContinuation(sessionId, 1)).toBeUndefined()
-  const delivered = settle(mediation, first)
-  expect(mediation.record(sessionId, delivered.id)).toMatchObject({ method: 'review', disposition: 'continue', text: complete })
-  admit(2, 1, [mediation.takeContinuation(sessionId, 1)!])
-  const next = await generate(mediation, [...block(0, text('这条草稿不需要交付。')), finish()])
-  expect(settle(mediation, next, { step: 2 }).content).toEqual([])
-  expect(mediation.takeContinuation(sessionId, 1)).toBeUndefined()
-  expect(review.mock.calls[1]?.[0].messages[0]?.content[0]).toMatchObject({ text: expect.stringContaining(JSON.stringify(complete)) })
+  expect(mediation.records(sessionId).map(r => r.recovery)).toEqual(['exhausted', 'requested'])
+  expect(mediation.deliveryIssue(sessionId, 100)).toMatch(/未能交付/)
+  expect(mediation.deliveryIssue(sessionId, 200)).toBeUndefined()
 })
 
 it('keeps simultaneous speech candidates and co-generated drafts out of main delivery while allowing real work', async () => {
-  const { mediation, admit, review } = fixture(vi.fn(), undefined, true)
+  const { mediation, admit } = fixture(vi.fn(), true)
   const say = tool(sayToolName, { text: '一条即时消息' }), work = tool('spirit_read', { action: 'state' })
   const mixed = await generate(mediation, [...block(0, text('拟交付的两段')), ...block(1, say),
     ...block(2, tool(sayToolName, { text: '另一条同时生成的即时消息' }, 'say2')), ...block(3, work), finish('tool-calls')])
   expect(settle(mediation, mixed).content).toEqual([work])
-  expect(review).not.toHaveBeenCalled()
   admit(2)
   const chosen = await generate(mediation, [...block(0, text('同时写出但未选择交付的正文')), ...block(1, say), finish('tool-calls')])
   expect(settle(mediation, chosen, { step: 2 }).content).toEqual([say])
@@ -219,12 +193,12 @@ it('keeps simultaneous speech candidates and co-generated drafts out of main del
   admit(3)
   const later = await generate(mediation, [...block(0, text('一条即时消息')), finish()])
   const repeated = settle(mediation, later, { step: 3 })
-  expect(mediation.record(sessionId, repeated.id)).toMatchObject({ disposition: 'speak', text: '一条即时消息' })
-  expect(review.mock.calls[0]?.[0].messages[0]?.content[0]).toMatchObject({ text: expect.stringContaining('"lastDelivery":"一条即时消息"') })
+  expect(repeated.content).toEqual([])
+  expect(mediation.record(sessionId, repeated.id)).toBeUndefined()
 })
 
 it('lets a real new main step reconsider an earlier decision to wait', async () => {
-  const { mediation, admit, review } = fixture(vi.fn(), undefined, true)
+  const { mediation, admit } = fixture(vi.fn(), true)
   const work = tool('jingshen_read', { action: 'state' })
   const waiting = await generate(mediation, [...block(0, tool(replyToolName, { disposition: 'wait', reason: '先看资料' })),
     ...block(1, work), finish('tool-calls')])
@@ -233,7 +207,6 @@ it('lets a real new main step reconsider an earlier decision to wait', async () 
   admit(2)
   const delivered = settle(mediation, await generate(mediation, [...block(0, text('材料到了，可以完整答复。')), finish()]), { step: 2 })
   expect(mediation.record(sessionId, delivered.id)).toMatchObject({ disposition: 'speak', text: '材料到了，可以完整答复。' })
-  expect(review.mock.calls[0]?.[0].messages[0]?.content[0]).toMatchObject({ text: expect.stringContaining('"previousWithholding":"wait"') })
 })
 
 it('does not release drafts if the adapter fails or the current authorization changes', async () => {
@@ -266,28 +239,52 @@ it('does not mark interrupted native output as sent or let an unrelated attempt 
   expect(mediation.records(sessionId)).toHaveLength(1)
 })
 
-it('never sends private blocks to review, allows substantive revision, and records fail-closed or tool-only steps accurately', async () => {
-  const review = vi.fn(async function* (_options: GenerateOptions) {
-    if (review.mock.calls.length === 1) yield* block(0, tool(reviewToolName, { disposition: 'revise', text: '新结论保留可核查的限制', reason: '原草稿过度确定' }))
-    else yield* block(0, text('unstructured reviewer output'))
-    yield finish()
-  })
-  const { mediation, admit } = fixture(vi.fn(), review)
-  const first = await generate(mediation, [...block(0, { type: 'reasoning', text: 'PRIVATE-hidden-reasoning' }), ...block(1, text('未复核的草稿')),
-    ...block(2, tool('jingshen_read', { query: 'PRIVATE-tool-input' })), finish('tool-calls')])
-  const selected = settle(mediation, first)
-  expect(selected.content).toContainEqual(text('新结论保留可核查的限制'))
-  expect(selected.content).not.toContainEqual(text('未复核的草稿'))
-  expect(review.mock.calls[0]?.[0].messages[0]?.content[0]).toMatchObject({ text: expect.not.stringContaining('PRIVATE') })
-  expect(mediation.record(sessionId, selected.id)).toMatchObject({ method: 'review', reason: '原草稿过度确定' })
-  admit(2)
-  const toolOnly = await generate(mediation, [...block(0, tool('jingshen_read', { action: 'state' })), finish('tool-calls')])
-  settle(mediation, toolOnly, { step: 2 })
-  expect(review).toHaveBeenCalledTimes(1)
-  admit(3)
-  const invalidReview = await generate(mediation, [...block(0, text('复核失败不可交付')), finish()])
-  const notDelivered = settle(mediation, invalidReview, { step: 3 })
-  expect(notDelivered.content).toEqual([])
-  expect(mediation.approvedReply(sessionId, notDelivered.id)).toBeUndefined()
-  expect(mediation.records(sessionId)[0]).toMatchObject({ method: 'review', disposition: 'silent' })
+it('rejects a forged receipt, retains the native usage and refuses to claim an unrelated message', async () => {
+  const { mediation, admit } = fixture(vi.fn(), true)
+  const unsupported = tool(replyToolName, { disposition: 'speak', observations: ['nonexistent'], text: '已经取得结果' })
+  const message = settle(mediation, await generate(mediation, [...block(0, unsupported), finish('tool-calls')]))
+  expect(message.content).toEqual([])
+  expect(mediation.records(sessionId)[0]?.recovery).toBe('requested')
+  admit(2, 1, [mediation.takeContinuation(sessionId, 1)!])
+  const invalid = tool(replyToolName, { disposition: 'speak', replyTo: 'native:' + '0'.repeat(64), text: '不属于本主会话' })
+  expect(settle(mediation, await generate(mediation, [...block(0, invalid), finish('tool-calls')]), { step: 2 }).content).toEqual([])
+  expect(mediation.records(sessionId)[0]?.recovery).toBe('exhausted')
+})
+
+it('keeps max-tokens sticky and never publishes a truncated control or a partial tool', async () => {
+  const { mediation } = fixture()
+  const response = await generate(mediation, [...block(0, text('不能发布')),
+    ...block(1, tool(replyToolName, { disposition: 'continue', text: '草稿' })), { type: 'finish', reason: { kind: 'max-tokens' } }])
+  expect(response.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'max-tokens' } })
+  expect(settle(mediation, response).content).toEqual([])
+  expect(mediation.takeContinuation(sessionId, 1)).toBeUndefined()
+})
+
+it('requires an actual delivery target and matching observations, including explicit speech and work in one step', async () => {
+  const { mediation } = fixture(vi.fn(), true)
+  const id = 'native:' + 'b'.repeat(64)
+  const target = vi.fn(async (value: string) => { if (value !== id) throw new Error('unavailable') })
+  const observed = { startSeq: 100, turn: 1, step: 1, seq: 104, callId: 'seen', status: 'returned' as const, name: 'read' }
+  const run = async (step: number, replyTo: string, observations: string[]) => {
+    mediation.admit({ sessionId, startSeq: 100, turn: 1, step, messages: [owner], authorize() {}, target, actions: () => [observed] })
+    const choice = tool(replyToolName, { disposition: 'speak', text: '原件在馆。', replyTo, observations })
+    const work = tool('read', { file_path: 'other' }, 'upcoming')
+    return settle(mediation, await generate(mediation, [...block(0, choice), ...block(1, work), finish('tool-calls')]), { step })
+  }
+  for (const message of [await run(2, id, ['upcoming']), await run(3, 'native:' + 'd'.repeat(64), ['seen'])]) {
+    expect(message.content.map(x => x.type)).toEqual(['tool-call'])
+    expect(mediation.approvedReply(sessionId, message.id)).toBeUndefined()
+  }
+  const verified = await run(4, id, ['seen'])
+  expect(mediation.record(sessionId, verified.id)).toMatchObject({ replyTo: id, observations: ['seen'], actionRange: { startSeq: 100, throughSeq: 104 } })
+  expect(target).toHaveBeenCalledTimes(3)
+})
+
+it('a direct immediate message cannot announce that a concurrent tool already completed', async () => {
+  const { mediation } = fixture(vi.fn(), true)
+  const work = tool('read', { file_path: 'unread' })
+  const say = tool(sayToolName, { text: '我已经检查了这个文件。' })
+  const stream = await generate(mediation, [...block(0, say), ...block(1, work), finish('tool-calls')])
+  expect(settle(mediation, stream).content).toEqual([work])
+  expect(mediation.hasContinuation(sessionId, 1)).toBe(false)
 })

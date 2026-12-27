@@ -336,6 +336,46 @@ describe('Harness 0.4.0-rc.1 native Spirit bridge', () => {
     expect(f.resolveAgent).not.toHaveBeenCalled()
   })
 
+  it('resolves dialog and continuation notices to an actual owner only inside the same open turn', async () => {
+    for (const kind of ['spirit-dialog', 'spirit-mediation']) {
+      const f = fixture()
+      const records = [record(0, 'turn/start', { turn: 1 }), record(1, 'user/message', user('owner'))]
+      const notice = record(3, 'user/message', { ...user('relation'), source: { kind, form: 'notice' } })
+      f.page.mockResolvedValueOnce({ cursor: 3, hasMore: false, records: [...records, notice] })
+      expect(await f.bridge.latestOwnerRequest('a')).toEqual({ sessionId: 'a', id: 'owner', text: 'Owner request' })
+      for (const foreign of [user('remote', 'user', 'peer'), user('external', 'spirit'), user('forged', kind)]) {
+        f.page.mockResolvedValueOnce({ cursor: 3, hasMore: false, records: [...records, record(2, 'user/message', foreign), notice] })
+        expect(await f.bridge.latestOwnerRequest('a')).toBeUndefined()
+      }
+      f.page.mockResolvedValueOnce({ cursor: 3, hasMore: false, records: [records[0]!, notice] })
+      expect(await f.bridge.latestOwnerRequest('a')).toBeUndefined()
+    }
+  })
+
+  it('keeps the actual open-turn owner across a priced transfer, even when paged', async () => {
+    const f = fixture()
+    const notice = record(10, 'user/message', { ...user('past'), source: { kind: 'spirit-work', form: 'notice', startSeq: 5, callId: 'c' } })
+    Object.assign(notice.event, { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 3 }, sourceEventSeqs: [8, 9, 1, 2, 3] })
+    const earlier = [record(5, 'turn/start', { turn: 2 }), record(6, 'user/message', user('current')),
+      record(8, 'tool/call', { name: 'jingshen_work', callId: 'c' })]
+    const price = record(9, 'compaction/prune', { shadowedRange: { start: 1, end: 3 }, shadowedSeqs: [1, 2, 3] })
+    f.page.mockResolvedValueOnce({ cursor: 10, hasMore: true, records: [price, notice] })
+      .mockResolvedValueOnce({ cursor: 10, hasMore: false, records: earlier })
+    expect(await f.bridge.latestOwnerRequest('a')).toEqual({ sessionId: 'a', id: 'current', text: 'Owner request' })
+    for (const records of [
+      [earlier[0]!, earlier[2]!, price, notice],
+      [...earlier, record(9, 'user/message', user('wrong')), notice],
+      [record(4, 'turn/start', { turn: 1 }), ...earlier.slice(1), price, notice],
+      [...earlier.slice(0, 2), record(8, 'tool/call', { name: 'read', callId: 'c' }), price, notice],
+      [...earlier.slice(0, 2), record(8, 'tool/call', { name: 'jingshen_work', callId: 'bad' }), price, notice],
+      [...earlier, price, { ...notice, event: { ...notice.event, surfaceOp: 'append' } }],
+      [...earlier, price, { ...notice, event: { ...notice.event, sourceEventSeqs: [8, 9, 1, 6, 3] } }],
+    ]) {
+      f.page.mockResolvedValueOnce({ cursor: 10, hasMore: false, records })
+      expect(await f.bridge.latestOwnerRequest('a')).toBeUndefined()
+    }
+  })
+
   it('does not borrow an old human request for a restored Spirit or other plugin turn', async () => {
     for (const source of ['spirit', 'dsh-superagent', 'unknown-plugin']) {
       const f = fixture()

@@ -94,6 +94,7 @@ const readWire = () => existsSync(wire) ? readFileSync(wire,'utf8').trim().split
 const recorded = kind => readWire().filter(row=>row.kind === kind)
 writeFileSync(join(profile, 'cordis.patch.yml'), [
   '- id: dsh-spirit', '  config:', `    stateDir: ${JSON.stringify(state)}`, '    openIntervalMinutes: 0',
+  ...(process.env.SPIRIT_TEST_WORK_CONTEXT === '1' ? ['    experimentalWorkContext: true'] : []),
   '- id: agent-default-model', '  config:', '    provider: openai', '    model: gpt-6.3-astra',
   '- id: llm-pi-ai', '  config:', '    providers:', '      openai:', '        apiKeyEnv: FIXTURE_OPENAI',
   '- id: session-title-llm', '  disabled: true',
@@ -157,7 +158,7 @@ try {
 } catch (error) {
   await page?.screenshot({ path: join(scratch,'browser-failure.png') }).catch(()=>{})
   console.error('Browser evidence',scratch, errors, readWire().slice(-5))
-  throw new Error(String(error).replace(/token=[A-Za-z0-9_-]+/g, 'token=[redacted]'))
+  throw new Error(String(error.stack ?? error).replace(/token=[A-Za-z0-9_-]+/g, 'token=[redacted]'))
 } finally {
   await browser?.close()
   child.kill('SIGTERM')
@@ -320,7 +321,7 @@ async function runMedia(uri) {
   await button(page, '语音通话').click()
   await button(page, '视觉').waitFor()
   await button(page, '视觉').click()
-  await button(page, '开启摄像头').waitFor()
+  await button(page, '摄像头').waitFor()
   await button(page, '共享屏幕').waitFor()
   await button(page, '视觉').click()
   await button(page, '语音选项').click()
@@ -440,7 +441,7 @@ async function runMedia(uri) {
     assert.equal(recorded('astra-pcm')[i].sha256,createHash('sha256').update(wav.subarray(44)).digest('hex'))
   }
   assert(recorded('text').some(r=>r.sawObservation))
-  assert(recorded('review').length >= 5)
+  assert.equal(recorded('review').length, 0, 'no detached review may revise a voice reply')
   const post = async (path, data) => {
     const response = await network(origin + '/personal-spirit/api/' + path, {
       method: 'POST', headers: { cookie, 'x-personal-spirit':'1',
@@ -452,13 +453,13 @@ async function runMedia(uri) {
   }
   // Verify the real pi-ai serialization of camera frames using a synthetic camera.
   await button(mobile,'视觉').click()
+  await button(mobile,'摄像头').click()
   const controls = mobile.locator('.spirit-vision-controls')
   const check = controls.locator('input[type=checkbox]').first()
   await check.check({timeout:8000})
   await button(mobile,'开启摄像头').click()
   await poll(()=>recorded('image').length >= 2,'camera passes through official image input')
   assert.deepEqual(recorded('image').slice(0,2).map(i=>i.frames.length),[1,2])
-  await button(mobile,'视觉已开启').click()
   await button(mobile,'接通并开麦').click()
   await voicePhase(mobile,'等你开口')
   writeFileSync(wire+'.hold','hold')

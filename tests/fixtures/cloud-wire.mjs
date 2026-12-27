@@ -31,6 +31,10 @@ globalThis.fetch = async (input, init) => {
   const req = new Request(input, init)
   const url = new URL(req.url)
   if (['127.0.0.1','localhost','[::1]'].includes(url.hostname)) return original(req)
+  if (url.href === 'https://api.deepseek.com/models' && req.method === 'GET') {
+    record('catalog', { bundled: true })
+    return new Response('', { status: 403 })
+  }
   if (url.href === 'https://api.deepseek.com/v1/tools/asr') {
     assert.equal(req.headers.get('authorization'), 'Bearer fixture-deepseek')
     assert.equal(req.redirect, 'error')
@@ -50,7 +54,8 @@ globalThis.fetch = async (input, init) => {
     if (sound) {
       assert.equal(req.redirect, 'error')
       assert.equal(body.store, false)
-      assert(!body.tools && body.input.length === 1 && parts.length === 2)
+      assert(!body.tools && body.input.length === 1)
+      assert(parts.length === 2 || parts.length === 3 && parts[1].type === 'input_image')
       assert.equal(sound.format.sample_rate, 16000)
       assert.equal(sound.format.type, 'audio/pcm')
       const pcm = Buffer.from(sound.audio_url.match(/^data:audio\/pcm;base64,(.+)$/)[1], 'base64')

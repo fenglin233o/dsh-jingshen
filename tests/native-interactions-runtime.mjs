@@ -120,7 +120,7 @@ export async function verifyNativeInteractionsRuntime({ browserUrl, mainId, stat
       await fish.getByRole('button', { name: '语音选项' }).click()
       await fish.getByRole('combobox', { name: '通话输出' }).waitFor()
       await fish.getByRole('button', { name: '视觉', exact: true }).click()
-      await fish.getByRole('button', { name: '开启摄像头' }).waitFor()
+      await fish.getByRole('button', { name: '摄像头', exact: true }).waitFor()
       await fish.getByRole('button', { name: '视觉', exact: true }).click()
       const phone = page.getByRole('button', { name: '接通朗读' })
       await phone.click({ timeout: 30_000 })

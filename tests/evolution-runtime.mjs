@@ -20,7 +20,7 @@ const bin = 'node_modules/@deepseek-ai/dsh/lib/bin.js', pkg = 'node_modules/@dee
 assert.equal(json(join(baseline, pkg)).version, '0.2.2-rc.5')
 assert.equal(json(join(upstream, pkg)).version, '0.4.0-rc.1')
 assert.equal(json(join(old, 'package.json')).version, '0.4.6')
-assert.equal(json(join(source, 'package.json')).version, '0.5.2')
+assert.equal(json(join(source, 'package.json')).version, '0.5.4')
 const live = join(root, 'live'), harness = join(live, 'harness'), home = join(live, 'home'), spirit = join(live, 'spirit')
 const state = join(live, 'state'), trial = join(root, 'rehearsal'), candidate = join(root, 'build')
 const profileName = 'evolution-test', binary = join(harness, bin), markers = join(root, 'loads.txt')
@@ -56,7 +56,7 @@ function adapt(id, liveDir, input, path) {
 }
 const plan = { authority: 'Isolated fixture only. No real account, deployment or running instance.', state, home,
   harness: { ...adapt('harness', harness, upstream, bin), versionFile: pkg, baseline, baselineRef: 'npm @deepseek-ai/dsh@0.2.2-rc.5', upstreamRef: 'npm @deepseek-ai/dsh@0.4.0-rc.1' },
-  spirit: { ...adapt('spirit', spirit, candidate, 'lib/index.js'), baseline: old, baselineRef: 'v0.4.6', upstreamRef: 'local candidate 0.5.2' } }
+  spirit: { ...adapt('spirit', spirit, candidate, 'lib/index.js'), baseline: old, baselineRef: 'v0.4.6', upstreamRef: 'v0.5.4' } }
 const planFile = join(root, 'plan.json')
 save(planFile, JSON.stringify(plan, null, 2))
 await installWebProfile({ binary, home, profileName, scratch: live, snapshot: spirit })

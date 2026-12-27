@@ -78,7 +78,7 @@ test('exact OpenAI route uses raw audio on Responses and separates sound observa
   expect(body.input).toHaveLength(1)
   expect(body.input[0].content[0]).toEqual({ type: 'input_audio', format: { type: 'audio/pcm', sample_rate: 16000 },
     audio_url: 'data:audio/pcm;base64,' + Buffer.from(wav.subarray(44)).toString('base64') })
-  expect(submit.mock.calls[0]?.[0]).toEqual({ requestId: 'voice:request', text: '你好 hello' })
+  expect(submit.mock.calls[0]?.[0]).toEqual({ requestId: expect.stringMatching(/^voice:[a-f0-9]{64}$/), text: '你好 hello' })
   expect(svc.hearing()).toMatchObject([{ owner: 'one', source: astra, sound }])
   svc.mute(call.id, grant)
   expect(svc.hearing()).toEqual([])

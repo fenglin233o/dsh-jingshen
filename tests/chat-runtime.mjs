@@ -76,7 +76,7 @@ export async function verifyChatRuntime({ mainId, request, run, inspect, scriptT
   }, 'open wake independently delivers a second native message', 15_000)
   await request('/behavior', { autonomy: 'omit' })
   assert.deepEqual(autonomousMessages.map(message => [message.source.kind, message.text]), [
-    ['native', 'PROBE_REVIEW_RECONSIDER。这是一条完整的自主消息。'], ['native', '再次看过以后，我另外想到一件事。'],
+    ['native', '这是一条完整的自主消息。'], ['native', '再次看过以后，我另外想到一件事。'],
   ])
   const [initialAutonomous, reconsideredAutonomous] = autonomousMessages
   assert.equal(initialAutonomous.source.turn, reconsideredAutonomous.source.turn)

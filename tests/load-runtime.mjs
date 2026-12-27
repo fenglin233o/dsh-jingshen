@@ -14,7 +14,7 @@ const [runtime, archive, root] = process.argv.slice(2).map(arg => resolve(arg))
 assert(root, 'Supply the installed CLI directory, candidate tarball and a new test directory')
 assert.equal(JSON.parse(readFileSync(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'))).version, '0.4.0-rc.1')
 const { state, install, boot } = isolatedProfile(root)
-const candidate = join(root, 'dsh-jingshen-0.5.2.tgz')
+const candidate = join(root, 'dsh-jingshen-0.5.4.tgz')
 cpSync(archive, candidate)
 const size = 8192, depth = size / 2
 const id = n => '00000000-0000-4000-8000-' + n.toString(16).padStart(12, '0')

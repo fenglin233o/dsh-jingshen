@@ -7,9 +7,14 @@ import { SpiritFish, fishCss, type FishActivity, type FishMood } from './fish.ts
 import { useExpressions } from './expression-client.ts'
 import { choreography, type ExpressionFeed, type ExpressionKind } from './expression-protocol.ts'
 import { MediaIcon } from './media-icons.tsx'
-import { VisionControls } from './vision-client.tsx'
+import { useVisionControls } from './vision-client.tsx'
 import { VoiceCall, type VoiceCallState } from './voice-client.tsx'
+import { Quote, Reactions, useMessageMenu, validReactions, validReference,
+  type MessageRef, type Reaction, type SpiritMessage } from './replies.tsx'
 import css from './spirit-ui.css?raw'
+import callCss from './video-call.css?raw'
+
+export type { SpiritMessage } from './replies.tsx'
 
 type ActivityKind = 'idle' | 'thinking' | 'working' | 'observing' | 'phone' | 'sleep' | 'paused' | 'stopped'
 type Presence = {
@@ -17,14 +22,7 @@ type Presence = {
   expression?: { kind: ExpressionKind; until: string }
   expressions?: ExpressionFeed
 }
-export type SpiritMessage = {
-  cursor: number
-  id: string
-  author: 'owner' | 'spirit'
-  text: string
-  at: string
-  source: { kind: 'native' | 'say'; sessionId: string; title?: string; messageId?: string }
-}
+type ReactionUpdate = { id: string; reactions: Reaction[] }
 type ChatPage = {
   mainId: string
   messages: SpiritMessage[]
@@ -32,7 +30,12 @@ type ChatPage = {
   nextBefore: number | null
   hasMore: boolean
   presence: Presence
+  deliveryIssue?: string
+  reactionCursor?: number
+  reactionUpdates?: ReactionUpdate[]
 }
+// An exact older match is separate from the contiguous pages in the transcript.
+type ChatView = ChatPage & { located?: SpiritMessage }
 type WindowMode = 'closed' | 'chat' | 'phone' | 'manage' | 'model'
 type ChatFailure = { status?: number; message: string }
 type PublicationGesture = { duration: number }
@@ -77,14 +80,25 @@ const isAuthorized = (error: ChatFailure | undefined) => error?.status !== 403 &
 
 function parseChat(value: ChatPage): ChatPage {
   if (!value || typeof value.mainId !== 'string' || !Number.isSafeInteger(value.cursor)
-    || !Array.isArray(value.messages) || value.messages.some(row => !row || !Number.isSafeInteger(row.cursor)
-      || typeof row.id !== 'string' || !['owner', 'spirit'].includes(row.author)
-      || typeof row.text !== 'string' || typeof row.at !== 'string' || !row.source
-      || typeof row.source.sessionId !== 'string')
+    || !Array.isArray(value.messages) || value.messages.some(row => !validReference(row) || typeof row.at !== 'string'
+      || row.reactions !== undefined && !validReactions(row.reactions)
+      || row.replyTo !== undefined && (!row.replyTo || typeof row.replyTo.id !== 'string'
+        || ('unavailable' in row.replyTo ? row.replyTo.unavailable !== true : !validReference(row.replyTo))))
+    || value.reactionCursor !== undefined && (!Number.isSafeInteger(value.reactionCursor) || value.reactionCursor < 0)
+    || value.reactionUpdates !== undefined && (!Array.isArray(value.reactionUpdates)
+      || value.reactionUpdates.some(r => !r || typeof r.id !== 'string' || !validReactions(r.reactions)))
+    || value.deliveryIssue !== undefined && typeof value.deliveryIssue !== 'string'
     || !value.presence || !Object.hasOwn(activityLabels, value.presence.activity?.kind)) {
     throw new Error('通讯记录格式无法读取。')
   }
   return value
+}
+
+function applyReactions(page: ChatView, changes?: ReactionUpdate[]): ChatView {
+  if (!changes?.length) return page
+  const updates = new Map(changes.map(item => [item.id, item.reactions]))
+  const update = (row: SpiritMessage) => updates.has(row.id) ? { ...row, reactions: updates.get(row.id) } : row
+  return { ...page, messages: page.messages.map(update), located: page.located && update(page.located) }
 }
 
 function mergeMessages(previous: SpiritMessage[], incoming: SpiritMessage[]): SpiritMessage[] {
@@ -107,7 +121,7 @@ function rememberCursor(sessionId: string, cursor: number) {
 }
 
 function useSpiritChat(open: boolean) {
-  const [data, setData] = useState<ChatPage>()
+  const [data, setData] = useState<ChatView>()
   const [error, setError] = useState<ChatFailure>()
   const [olderError, setOlderError] = useState<string>()
   const [olderBusy, setOlderBusy] = useState(false)
@@ -115,8 +129,19 @@ function useSpiritChat(open: boolean) {
   const [unread, setUnread] = useState(0)
   const [publication, setPublication] = useState<PublicationGesture>()
   const seen = useRef<{ sessionId: string; cursor: number }>(undefined)
-  const live = useRef<ChatPage>(undefined)
+  const live = useRef<ChatView>(undefined)
   const older = useRef<AbortController>(undefined)
+  const save = (next?: ChatView) => { live.current = next; setData(next) }
+  const failed = (reason: unknown) => {
+    const next = failureOf(reason)
+    if (!isAuthorized(next)) {
+      save()
+      setError(next)
+      setUnread(0)
+      setPublication(undefined)
+    }
+    return next
+  }
   const acknowledge = useCallback(() => {
     if (!live.current) return
     const { mainId, cursor } = live.current
@@ -140,15 +165,25 @@ function useSpiritChat(open: boolean) {
     const read = async () => {
       try {
         const before = live.current
-        const query = before ? `?after=${before.cursor}&limit=50` : '?limit=40'
-        const value = parseChat(await spiritRequest<ChatPage>(`chat${query}`, undefined, controller.signal))
+        const reactions = before?.reactionCursor === undefined ? '' : `&reactionsAfter=${before.reactionCursor}`
+        const query = before ? `?after=${before.cursor}&limit=50${reactions}` : '?limit=40'
+        let value = parseChat(await spiritRequest<ChatPage>(`chat${query}`, undefined, controller.signal))
         if (controller.signal.aborted) return
+        if (before && value.mainId !== before.mainId) {
+          save()
+          setPublication(undefined)
+          value = parseChat(await spiritRequest<ChatPage>('chat?limit=40', undefined, controller.signal))
+          if (controller.signal.aborted) return
+        } else if (before && (live.current?.mainId !== before.mainId
+          || (live.current.reactionCursor ?? 0) < (before.reactionCursor ?? 0))) {
+          refresh()
+          return
+        }
         const current = live.current
         const sameSession = current?.mainId === value.mainId
-        const next = sameSession ? { ...value, messages: mergeMessages(current.messages, value.messages),
-          hasMore: current.hasMore, nextBefore: current.nextBefore } : value
-        live.current = next
-        setData(next)
+        const next = sameSession ? applyReactions({ ...value, messages: mergeMessages(current.messages, value.messages),
+          located: current.located, hasMore: current.hasMore, nextBefore: current.nextBefore }, value.reactionUpdates) : value
+        save(next)
         setError(undefined)
         const published = sameSession && value.messages.findLast(row => row.author === 'spirit' && row.cursor > current.cursor)
         if (published) setPublication({ duration: Math.max(700, Math.min(2400, published.text.length * 30)) })
@@ -165,14 +200,7 @@ function useSpiritChat(open: boolean) {
         }
       } catch (reason) {
         if (!controller.signal.aborted) {
-          const next = failureOf(reason)
-          setError(next)
-          if (!isAuthorized(next)) {
-            live.current = undefined
-            setData(undefined)
-            setUnread(0)
-            setPublication(undefined)
-          }
+          setError(failed(reason))
         }
       }
       if (!controller.signal.aborted) timer = window.setTimeout(() => void read(), open ? 1600 : 6000)
@@ -181,7 +209,20 @@ function useSpiritChat(open: boolean) {
     return () => { controller.abort(); if (timer !== undefined) window.clearTimeout(timer) }
   }, [open, cycle])
 
-  useEffect(() => () => older.current?.abort(), [])
+  useEffect(() => {
+    setOlderError(undefined)
+    setOlderBusy(false)
+    return () => { older.current?.abort(); older.current = undefined }
+  }, [data?.mainId])
+  // A reaction poll may finish while this older page is in flight. At that
+  // point the addressed message did not exist in the view. Replay only the
+  // possible reaction gap, leaving the forward message cursor untouched.
+  const saveHistory = (page: ChatPage, next: ChatView) => {
+    if (page.reactionCursor !== undefined && page.reactionCursor < (next.reactionCursor ?? 0)) {
+      save({ ...next, reactionCursor: page.reactionCursor })
+      refresh()
+    } else save(next)
+  }
   const loadOlder = async () => {
     const start = live.current
     if (!start?.hasMore || start.nextBefore === null || older.current) return false
@@ -192,20 +233,39 @@ function useSpiritChat(open: boolean) {
     try {
       const page = parseChat(await spiritRequest<ChatPage>(`chat?before=${start.nextBefore}&limit=40`, undefined, controller.signal))
       const current = live.current
-      if (controller.signal.aborted || current?.mainId !== page.mainId) return false
-      const next = { ...current, messages: mergeMessages(current.messages, page.messages), hasMore: page.hasMore, nextBefore: page.nextBefore }
-      live.current = next
-      setData(next)
+      if (controller.signal.aborted || current?.mainId !== page.mainId || page.mainId !== start.mainId) return false
+      const messages = mergeMessages(page.messages, current.messages)
+      const located = messages.some(row => row.id === current.located?.id) ? undefined : current.located
+      saveHistory(page, { ...current, messages, located, hasMore: page.hasMore, nextBefore: page.nextBefore })
       return true
     } catch (reason) {
-      if (!controller.signal.aborted) setOlderError(messageOf(reason))
+      if (!controller.signal.aborted) setOlderError(failed(reason).message)
       return false
     } finally {
       if (older.current === controller) older.current = undefined
       if (!controller.signal.aborted) setOlderBusy(false)
     }
   }
-  return { data, error, unread, refresh, acknowledge, loadOlder, olderBusy, olderError, publication }
+  const locate = async (target: MessageRef, signal: AbortSignal) => {
+    const start = live.current
+    if (!start || signal.aborted) return false
+    const matches = (row?: MessageRef) => row?.id === target.id && row.cursor === target.cursor
+      && row.author === target.author && row.source.sessionId === target.source.sessionId
+    if (matches(start.located) || start.messages.some(matches)) return true
+    const page = parseChat(await spiritRequest<ChatPage>(`chat?before=${target.cursor + 1}&limit=1`, undefined, signal))
+    const current = live.current
+    if (signal.aborted || current?.mainId !== start.mainId) return false
+    const located = page.messages[0]
+    if (page.mainId !== current.mainId || !matches(located)) {
+      const hide = (row: SpiritMessage): SpiritMessage => row.replyTo?.id === target.id
+        ? { ...row, replyTo: { id: target.id, unavailable: true } } : row
+      save({ ...current, messages: current.messages.map(hide), located: current.located && hide(current.located) })
+      throw new Error('原消息已撤回或不可用。')
+    }
+    if (!current.messages.some(matches)) saveHistory(page, { ...current, located })
+    return true
+  }
+  return { data, error, unread, refresh, acknowledge, loadOlder, olderBusy, olderError, publication, locate, failed }
 }
 
 type IconName = 'arrow' | 'chevron' | 'settings' | 'minus' | 'send' | 'model' | 'chat' | 'history'
@@ -291,18 +351,21 @@ export interface SpiritWindowProps {
 
 export function SpiritWindow({ hideLauncher, renderManagement, renderModels, renderNativeInteractions, openSource, saveBreezeKey, onMainId, openSignal }: SpiritWindowProps) {
   const [mode, setMode] = useState<WindowMode>('closed')
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useState<{ text: string; reply?: MessageRef }>({ text: '' })
+  const composer = useRef<HTMLTextAreaElement>(null)
+  const [reacting, setReacting] = useState(false)
+  const [jump, setJump] = useState<MessageRef>()
+  const locating = useRef<AbortController>(undefined)
   const [sendError, setSendError] = useState<string>()
   const [sending, setSending] = useState(false)
   const [call, setCall] = useState<VoiceCallState>()
   const [mediaPanel, setMediaPanel] = useState<'vision' | 'voice'>()
   const [follow, setFollow] = useState(true)
-  const [watching, setWatching] = useState(false)
   const [nativePending, setNativePending] = useState(0)
   const [gesture, setGesture] = useState<PublicationGesture>()
   const usedGesture = useRef<PublicationGesture>(undefined)
   const [sourceError, setSourceError] = useState('')
-  const dispatch = useRef<{ requestId: string; text: string }>(undefined)
+  const dispatch = useRef<{ requestId: string; text: string; replyTo?: string }>(undefined)
   const pending = useRef(false)
   const lifetime = useRef<AbortController>(undefined)
   const root = useRef<HTMLDivElement>(null)
@@ -333,26 +396,66 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
     }
   }, [error])
   const canSend = !!data && !error && !paused
+  const isPhone = mode === 'phone'
+  const callInProgress = call?.phase === 'connecting' || call?.connected === true
+  const vision = useVisionControls({
+    inPhone: isPhone, callInProgress, callId: call?.callId, mainId: data?.mainId, paused: !canSend,
+    open: mediaPanel === 'vision', panelId: `${id}-vision`, onToggle: () => toggleMedia('vision'),
+    onClose: () => setMediaPanel(previous => previous === 'vision' ? undefined : previous),
+  })
   const media = data?.presence.activity.media
-  const watchingVideo = watching || media?.kind === 'video' && media.state === 'playing'
+  const watchingVideo = vision.watching || media?.kind === 'video' && media.state === 'playing'
   const activity = error ? 'idle' : watchingVideo && !paused ? 'video' : fishActivity(data?.presence)
   const status = error ? isAuthorized(error) ? '连接中断' : '需要授权'
     : activity === 'video' ? '在看视频' : activity === 'resting' ? '发呆中' : kind ? activityLabels[kind] : '正在连接'
   const detail = error ? undefined : data?.presence.activity.label
   const action = useExpressions(root, data?.mainId, paused ? undefined : data?.presence.expressions, spiritRequest, refresh)
   const expression = !data?.presence.expressions && data?.presence.expression
-  const isPhone = mode === 'phone'
-  const callInProgress = call?.phase === 'connecting' || call?.connected === true
   const onCall = isPhone && call?.connected === true && !paused && !error
   const mood = expression && Date.parse(expression.until) > Date.now() ? expressionMoods[expression.kind] : undefined
   const speaking = !paused && !error && (isPhone ? onCall && !!call?.speaking : !!gesture)
   const showChat = mode === 'chat' && !isPhone
   const lastCursor = data?.cursor
+  const canRespond = canSend && data.reactionCursor !== undefined
+  const react = async (messageId: string, emoji: string | null) => {
+    if (!canRespond || reacting) return
+    const signal = lifetime.current?.signal
+    setReacting(true)
+    setSourceError('')
+    try {
+      const result = await spiritRequest<ReactionUpdate>('chat/reaction', { messageId, emoji }, signal)
+      if (result.id !== messageId || !validReactions(result.reactions)) throw new Error('宿主尚未确认这次回应。')
+      if (!signal?.aborted) refresh()
+    } catch (reason) {
+      if (!signal?.aborted) setSourceError(chat.failed(reason).message)
+    } finally {
+      if (!signal?.aborted) setReacting(false)
+    }
+  }
+  const reply = (row?: MessageRef) => {
+    setDraft(current => ({ text: current.text, reply: row }))
+    setSendError(undefined)
+    composer.current?.focus({ preventScroll: true })
+  }
+  const messages = data?.located ? [data.located, ...data.messages] : data?.messages ?? []
+  const actions = useMessageMenu({ mainId: data?.mainId, messages, enabled: showChat && !!data,
+    canSend: canRespond, canReact: canRespond && !reacting, onReply: reply, onReact: react, onNotice: setSourceError })
+  const following = showChat && follow && !actions.menu
 
-  useEffect(() => {
-    lifetime.current = new AbortController()
-    return () => lifetime.current?.abort()
-  }, [])
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    dispatch.current = undefined
+    pending.current = false
+    setDraft({ text: '' })
+    setSending(false)
+    setReacting(false)
+    setSendError(undefined)
+    setSourceError('')
+    setJump(undefined)
+    return () => controller.abort()
+  }, [data?.mainId])
+  useEffect(() => () => locating.current?.abort(), [data?.mainId, showChat])
   useEffect(() => {
     if (!publication || usedGesture.current === publication || isPhone) {
       if (isPhone || !publication) {
@@ -383,22 +486,32 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
     } else dialogTitle.current?.focus({ preventScroll: true })
   }, [mode])
   useEffect(() => {
-    if (showChat && follow && !document.hidden) acknowledge()
-  }, [showChat, follow, lastCursor, acknowledge])
+    if (following && !document.hidden) acknowledge()
+  }, [following, lastCursor, acknowledge])
   useEffect(() => {
-    const onVisible = () => { if (showChat && follow && !document.hidden) acknowledge() }
+    const onVisible = () => { if (following && !document.hidden) acknowledge() }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
-  }, [showChat, follow, acknowledge])
+  }, [following, acknowledge])
   useLayoutEffect(() => {
     const list = transcript.current
     if (!list) return
-    if (olderHeight.current) {
+    if (olderHeight.current && !chat.olderBusy) {
       const { top, height } = olderHeight.current
       olderHeight.current = undefined
       list.scrollTop = list.scrollHeight - height + top
-    } else if (showChat && follow) list.scrollTop = list.scrollHeight
-  }, [showChat, follow, data?.messages])
+    } else if (following) list.scrollTop = list.scrollHeight
+  }, [following, data?.messages, draft.reply, chat.olderBusy])
+  useLayoutEffect(() => {
+    if (!jump || !transcript.current) return
+    const anchor = [...transcript.current.querySelectorAll<HTMLElement>('[data-message-id]')]
+      .find(node => node.dataset.messageId === jump.id)
+    if (!anchor) return
+    anchor.focus({ preventScroll: true })
+    anchor.scrollIntoView?.({ block: anchor.offsetHeight > transcript.current.clientHeight ? 'start' : 'center' })
+    const timer = window.setTimeout(() => setJump(undefined), 2200)
+    return () => window.clearTimeout(timer)
+  }, [jump])
   const close = () => {
     focusLauncher.current = true
     setMode('closed')
@@ -425,25 +538,43 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
     try { await leaveForSession(sessionId) }
     catch (reason) { setSourceError(messageOf(reason)) }
   }
+  const locate = async (target: MessageRef) => {
+    locating.current?.abort()
+    const controller = new AbortController()
+    locating.current = controller
+    setSourceError('')
+    try {
+      if (await chat.locate(target, controller.signal) && !controller.signal.aborted) {
+        setFollow(false)
+        setJump({ ...target })
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted) setSourceError(chat.failed(reason).message)
+    }
+  }
   const attemptSend = async () => {
-    const text = draft.trim()
-    if (!text || !canSend || pending.current) return
-    if (dispatch.current?.text !== text) dispatch.current = { requestId: requestId(), text }
+    const text = draft.text.trim(), replyTo = draft.reply?.id
+    if (!text || !canSend || pending.current || replyTo && !canRespond) return
+    const signal = lifetime.current?.signal
+    if (dispatch.current?.text !== text || dispatch.current.replyTo !== replyTo) {
+      dispatch.current = { requestId: requestId(), text, replyTo }
+    }
     pending.current = true
     setSending(true)
     setSendError(undefined)
     try {
-      const result = await spiritRequest<{ accepted: boolean }>('chat', dispatch.current, lifetime.current?.signal)
+      const result = await spiritRequest<{ accepted: boolean }>('chat', dispatch.current, signal)
+      if (signal?.aborted) return
       if (!result.accepted) throw new Error('宿主尚未接收这条消息。')
-      setDraft(current => current.trim() === text ? '' : current)
+      setDraft(current => current === draft ? { text: '' }
+        : current.reply === draft.reply ? { text: current.text } : current)
       dispatch.current = undefined
       setFollow(true)
       refresh()
     } catch (reason) {
-      if (!lifetime.current?.signal.aborted) setSendError(messageOf(reason))
+      if (!signal?.aborted) setSendError(chat.failed(reason).message)
     } finally {
-      pending.current = false
-      if (!lifetime.current?.signal.aborted) setSending(false)
+      if (!signal?.aborted) { pending.current = false; setSending(false) }
     }
   }
   const key = (event: KeyboardEvent) => {
@@ -455,6 +586,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
       setMediaPanel(undefined)
       toggle?.focus({ preventScroll: true })
     } else if (mode !== 'chat') returnToChat()
+    else if (draft.reply) reply()
     else close()
   }
   const earlier = async () => {
@@ -463,10 +595,34 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
     setFollow(false)
     if (!await chat.loadOlder()) olderHeight.current = undefined
   }
+  const renderMessage = (row: SpiritMessage, index: number) => {
+    if (!data) return null
+    const date = stamp(row.at, dateFormatter)
+    const showDate = date && (index <= 0 || date !== stamp(data.messages[index - 1]!.at, dateFormatter))
+    const otherSession = row.source.sessionId !== data.mainId
+    return <div key={row.id}>
+      {showDate && <div className="jingshen-date"><span>{index < 0 && '原消息 · '}{date}</span></div>}
+      <article className="jingshen-message" data-author={row.author} data-message-id={row.id}
+        data-located={jump?.id === row.id || undefined} tabIndex={-1} aria-label={row.author === 'owner' ? '我的消息' : '精神的消息'}
+        aria-keyshortcuts="Shift+F10" {...actions.bind(row)}>
+        <div className="jingshen-bubble">
+          {row.replyTo && <Quote target={row.replyTo} mainId={data.mainId} locate={locate} />}
+          <div className="jingshen-message-text" dir="auto">{row.text}</div>
+        </div>
+        <div className="jingshen-message-meta">
+          <Reactions row={row} enabled={canRespond && !reacting} react={react} />
+          {otherSession && <button type="button" className="jingshen-source" onClick={() => void visitSource(row.source.sessionId)}>
+            {row.source.title || '查看来源会话'} <span aria-hidden="true">↗</span></button>}
+          <time dateTime={row.at}>{stamp(row.at, timeFormatter)}</time>
+          {actions.trigger(row)}
+        </div>
+      </article>
+    </div>
+  }
 
   return <div className="jingshen-dock" ref={root} data-active-call={isPhone || undefined}
     style={{ '--jingshen-work-left': `${left}px`, '--jingshen-work-right': `${right}px` } as CSSProperties}>
-    <style>{css}{fishCss}</style>
+    <style>{css}{fishCss}{callCss}</style>
     <span className="jingshen-gesture-announcement" role="status" aria-live="polite">
       {action && <span key={action.id}>小肥鱼{choreography[action.kind][0]}</span>}
     </span>
@@ -481,7 +637,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
       {!showing && nativePending > 0 && <span className="jingshen-approval-marker" aria-hidden="true">!</span>}
     </button>
     <section id={id} role="dialog" hidden={!showing} aria-labelledby={`${id}-title`} className="jingshen-window" data-view={mode}
-      data-phone={isPhone || undefined} onKeyDown={key}>
+      data-phone={isPhone || undefined} data-video={vision.visible} onKeyDown={key}>
       <header className="jingshen-header">
         {mode !== 'chat' && mode !== 'closed' ? <button type="button" className="jingshen-icon"
           aria-label="返回通讯" title="返回通讯" onClick={returnToChat}><Icon name="arrow" /></button>
@@ -489,8 +645,9 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
             action={action} speaking={speaking} /></div>}
         <div className="jingshen-header-text">
           <h1 ref={dialogTitle} id={`${id}-title`} tabIndex={-1}>
-            {isPhone ? '语音通话' : mode === 'manage' ? '管理精神' : mode === 'model' ? '会话模型' : '精神'}
+            {vision.visible ? '精神' : isPhone ? '语音通话' : mode === 'manage' ? '管理精神' : mode === 'model' ? '会话模型' : '精神'}
           </h1>
+          {vision.visible && <span className="spirit-sharing-label">{vision.label}</span>}
           {!isPhone && <span className="jingshen-status" data-state={kind}>
             <span aria-hidden="true" />{status}
             {mode === 'chat' && detail && <small title={detail}>{detail}</small>}
@@ -507,19 +664,19 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
             <button type="button" className="jingshen-icon" title="管理精神"
               aria-label="管理精神" disabled={!data || !!error} onClick={() => { setMediaPanel(undefined); setMode('manage') }}><Icon name="settings" /></button>
           </>}
-          {data && <VisionControls paused={paused || !isAuthorized(error)} inPhone={isPhone} callInProgress={callInProgress}
-            open={mediaPanel === 'vision'} panelId={`${id}-vision`} onToggle={() => toggleMedia('vision')} onWatchingChange={setWatching} />}
+          {data && vision.entry}
           {isPhone && <button type="button" className="jingshen-icon" title="语音选项" aria-label="语音选项"
             aria-expanded={mediaPanel === 'voice'} aria-controls={`${id}-voice`} onClick={() => toggleMedia('voice')}><Icon name="settings" /></button>}
           <button type="button" className="jingshen-icon" title="缩小窗口" aria-label="缩小窗口" onClick={close}><Icon name="minus" /></button>
         </div>
       </header>
+      {vision.stage}
       <div className="jingshen-window-main">
         {isPhone ? <div className="jingshen-call-scene">
           <div className="jingshen-call-orbit"><SpiritFish activity={activity === 'video' ? 'video' : 'idle'} mood={mood}
             action={action} onCall={onCall} listening={onCall && call?.phase === 'listening'} speaking={speaking} /></div>
           <VoiceCall active={!!data && !paused && !error} optionsOpen={mediaPanel === 'voice'} optionsId={`${id}-voice`}
-            onCallChange={setCall} saveBreezeKey={saveBreezeKey} />
+            onCallChange={setCall} saveBreezeKey={saveBreezeKey} pictures={vision.pictures} videoButtons={vision.buttons} />
         </div> : mode === 'manage' && data ? <div className="jingshen-management">{renderManagement(leaveForSession)}</div>
           : mode === 'model' ? <div className="jingshen-model-view">
             {data ? renderModels(data.mainId) : <p>连接到主会话后可选择模型。</p>}
@@ -529,6 +686,10 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
                 const node = event.currentTarget
                 setFollow(node.scrollHeight - node.clientHeight - node.scrollTop < 44)
               }}>
+              {data?.located && <div className="jingshen-located">
+                {renderMessage(data.located, -1)}
+                <div className="jingshen-date"><span>中间的消息尚未加载</span></div>
+              </div>}
               {data?.hasMore && <div className="jingshen-history">
                 <button type="button" disabled={chat.olderBusy} onClick={() => void earlier()}><Icon name="history" />
                   {chat.olderBusy ? '正在读取' : '查看更早消息'}</button>
@@ -540,53 +701,51 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
                   : data ? '这里是你和精神的主会话' : '正在连接精神'}</p>
                 {data && !error && <small>发一条消息，继续今天的事。</small>}
               </div>}
-              {data?.messages.map((row, index) => {
-                const date = stamp(row.at, dateFormatter)
-                const showDate = date && (index === 0 || date !== stamp(data.messages[index - 1]!.at, dateFormatter))
-                const otherSession = row.source.sessionId !== data.mainId
-                return <div key={row.id}>
-                  {showDate && <div className="jingshen-date"><span>{date}</span></div>}
-                  <article className="jingshen-message" data-author={row.author} data-message-id={row.id}>
-                    <div className="jingshen-bubble">{row.text}</div>
-                    <div className="jingshen-message-meta">
-                      {otherSession && <button type="button" onClick={() => void visitSource(row.source.sessionId)}>
-                        {row.source.title || '查看来源会话'} <span aria-hidden="true">↗</span></button>}
-                      <time dateTime={row.at}>{stamp(row.at, timeFormatter)}</time>
-                    </div>
-                  </article>
-                </div>
-              })}
+              {data?.messages.map(renderMessage)}
             </div>
-            {!follow && unread > 0 && <button type="button" className="jingshen-jump" onClick={() => setFollow(true)}>
-              {unread} 条新消息 <Icon name="chevron" />
+            {!follow && <button type="button" className="jingshen-jump" onClick={() => setFollow(true)}>
+              {unread ? `${unread} 条新消息` : '回到最新'} <Icon name="chevron" />
             </button>}
           </>}
       </div>
       {data && renderNativeInteractions && <div className="jingshen-native-interactions" hidden={mode === 'manage' || mode === 'model'}>
         {renderNativeInteractions(data.mainId, setNativePending)}
       </div>}
-      {sourceError && showChat && <div className="jingshen-notice" role="alert">{sourceError}</div>}
+      {sourceError && showChat && <div className="jingshen-notice" role="alert">{sourceError}
+        <button type="button" onClick={() => setSourceError('')}>关闭</button>
+      </div>}
+      {showChat && data?.deliveryIssue && <div className="jingshen-notice" role="status">{data.deliveryIssue}</div>}
       {error && mode === 'chat' && !isPhone && <div className="jingshen-notice" role="alert">
         <span>{isAuthorized(error) ? error.message : '请重新登录 Harness，再打开此窗口。'}</span>
         <button type="button" onClick={refresh}>重试</button>
       </div>}
       {showChat && <footer className="jingshen-footer">
         <form className="jingshen-compose" onSubmit={event => { event.preventDefault(); void attemptSend() }}>
+          {draft.reply && data && <div className="jingshen-reply-preview" id={`${id}-quote`} aria-live="polite">
+            <Quote target={draft.reply} mainId={data.mainId} locate={locate} composing />
+            <button type="button" className="jingshen-icon" aria-label="取消回复" title="取消回复" onClick={() => reply()}>
+              <svg width="18" height="18" aria-hidden="true" viewBox="0 0 18 18" stroke="currentColor" strokeWidth="1.6"
+                strokeLinecap="round"><path d="m4 4 10 10 M4 14 14 4" /></svg>
+            </button>
+          </div>}
           <div className="jingshen-compose-box">
-            <textarea rows={1} aria-label="给精神发消息" value={draft} maxLength={8000}
+            <textarea rows={1} aria-label="给精神发消息" value={draft.text} maxLength={8000} ref={composer}
+              aria-describedby={draft.reply ? `${id}-quote` : undefined}
               disabled={!canSend} placeholder={paused ? '恢复活动后发送消息' : '发消息给精神'}
-              onChange={event => { setDraft(event.target.value); setSendError(undefined) }}
+              onChange={event => { setDraft({ ...draft, text: event.target.value }); setSendError(undefined) }}
               onKeyDown={event => {
                 if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
                 event.preventDefault()
                 void attemptSend()
               }} />
             <button type="submit" className="jingshen-send" aria-label="发送消息" title="发送消息"
-              disabled={!canSend || !draft.trim() || sending}><Icon name="send" /></button>
+              disabled={!canSend || !draft.text.trim() || sending || !!draft.reply && !canRespond}><Icon name="send" /></button>
           </div>
+          {sending && <span className="jingshen-sending" role="status">发送中…</span>}
           {sendError && <p role="alert">{sendError}</p>}
         </form>
       </footer>}
+      {actions.menu}
     </section>
   </div>
 }

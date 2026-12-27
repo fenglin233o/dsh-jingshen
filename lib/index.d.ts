@@ -4,6 +4,7 @@ import { z } from "zod";
 export declare const name = "dsh-jingshen";
 export declare const inject: string[];
 export interface SpiritConfig {
+  experimentalWorkContext: boolean;
   stateDir: string;
   openIntervalMinutes: number;
   concurrency: number;

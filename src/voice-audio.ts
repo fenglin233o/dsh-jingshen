@@ -10,7 +10,7 @@ export class SpeechGate {
   private calibration: number[] | undefined = []
 
   constructor(private readonly begin: () => void, private readonly complete: (frames: Float32Array[]) => void,
-    private readonly calibrated?: () => void) {}
+    private readonly calibrated?: () => void, private readonly audibleFrame?: () => void) {}
 
   frame(frame: Float32Array, playback: boolean, voiced: boolean, thresholdDb: number): void {
     let sum = 0
@@ -43,8 +43,11 @@ export class SpeechGate {
       this.head = []
       this.quiet = 0
       this.begin()
+      this.audibleFrame?.()
       return
     }
+    // The quiet tail that closes a sentence may already show something else.
+    if (audible) this.audibleFrame?.()
     this.utterance.push(frame)
     this.quiet = audible ? 0 : this.quiet + 1
     if (this.quiet < 38 && this.utterance.length < MAX_UTTERANCE_SECONDS * 50) return

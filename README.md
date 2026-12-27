@@ -1,10 +1,16 @@
 # 精神 · dsh-jingshen
 
+> **[精神 0.5.4](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.4)** 从 0.5.2 直接升级。本版默认允许主会话交接已完成的工作段、按需回查原件。显式配置 `experimentalWorkContext: false` 并重启可停用。[运行边界及恢复](docs/CONTINUOUS-ACTIVITY.md) · [实测范围](docs/ACCEPTANCE-0.5.4.md)
+
 **精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。
 
-**[精神 0.5.2](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.2)** 精确适配 [Harness 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1)，宿主为预发布版。使用 Node.js 24.22.3 及以上的 24.x，或 26.13.1 及以上。[0.5.1](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 搭配 0.3.0-rc.5。两个版本分别安装，升级前先备份并在副本上演练。
+**精神 0.5.4** 精确适配 [Harness 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1)，宿主为预发布版。使用 Node.js 24.22.3 及以上的 24.x，或 26.13.1 及以上。[0.5.1](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 搭配 0.3.0-rc.5。各版本分别安装，升级前先备份并在副本上演练。
 
-**建议暂勿部署到公网。** 本次核对的 Harness 0.4.0-rc.1 宿主安装环境有 26 项依赖安全告警，其中 11 项高危、15 项中危。旧宿主 0.3.0-rc.5 的对照环境也有 21 项告警。建议先在本机或受控网络使用，关注上游修复。 [实测范围与限制](docs/ACCEPTANCE-0.5.2.md)
+**建议暂勿部署到公网。** 2026-12-26 UTC 发布 0.5.2 时核对的 Harness 0.4.0-rc.1 宿主安装环境有 26 项依赖安全告警，其中 11 项高危、15 项中危。旧宿主 0.3.0-rc.5 的对照环境也有 21 项告警。建议先在本机或受控网络使用，关注上游修复。 [实测范围与限制](docs/ACCEPTANCE-0.5.2.md)
+
+在小肥鱼里点电话和视频图标，选择「共享屏幕」或「摄像头」。开麦并授权画面后，精神可以结合发言当时的图片回应，仍通过原有主会话使用工具、引用消息、决定何时开口，并用 Breeze 朗读。手机上可以翻转镜头、只关闭画面或挂断。浏览器和所选模型须支持相应能力。[操作与数据去向](docs/MEDIA.md)
+
+主会话依据实际工具调用和返回结果组织回答，保留行动记录和公开表达的对应关系。双方都能回复指定消息和使用表情回应。压缩后保留最近的行动和消息索引，可回查原文。[行动和消息交往](docs/ARCHITECTURE-0.5.4.md) · [更新说明](marketplace/release-notes.md)
 
 0.5.2 把历史记录和依赖它们的当前判断分开处理。SQLite 保留原始根据，TypeScript 追踪受变更影响的判断。历史查询和导出交由后台只读线程，Rust 编译的 WebAssembly 在文本里同时查找多个名称。名称命中只影响候选选择，判断能否沿用仍取决于依据与条件。[架构与取舍](docs/ARCHITECTURE-0.5.2.md) · [验收与限制](docs/ACCEPTANCE-0.5.2.md) · [更新说明](marketplace/release-notes.md) · [双层升级与恢复](docs/EVOLUTION.md)
 
@@ -26,7 +32,7 @@
 
 ## 安装与启动
 
-从 [GitHub Release](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.2) 核对下载地址与 SHA-256，或下载 [v0.5.2 源码归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.2.tar.gz)。归档已包含构建产物。本次未发布 npm。请在 Harness 中配置可用的非 Claude 模型，安装包不含模型密钥。旧环境请查 [0.5.1 安装说明](https://github.com/fenglin233o/dsh-jingshen/blob/v0.5.1/README.md)。
+下载 [0.5.4 标签源码归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.4.tar.gz) 或检出 `v0.5.4`。源码包含与版本匹配的运行入口、界面和 Wasm。GitHub Release 只提供源码归档。本次未发布 npm。请在 Harness 中配置可用的非 Claude 模型，仓库不含模型密钥。已有实例先阅读[升级与完整恢复](docs/EVOLUTION.md)。
 
 ```sh
 # 以下仅用于独立新环境
@@ -43,7 +49,7 @@ dsh --profile jingshen --from-default-profile web --dump-config
 
 ### 使用独立源码目录
 
-把 v0.5.2 归档解压到与 test-host、test-home、test-state 平级的独立目录。在同一终端进入解压后的源码目录，构建并安装到自己的 profile。
+把 0.5.4 源码归档解压到与 test-host、test-home、test-state 平级的独立目录。在同一终端进入解压后的源码目录，构建并安装到自己的 profile。
 
 ```sh
 npm ci
@@ -65,10 +71,12 @@ node scripts/run.mjs --state-dir "$JINGSHEN_STATE_DIR" -- dsh --profile jingshen
 
 ### 安装已构建的包
 
-已完成源码安装时跳过这一步。直接使用 GitHub 下载的 `dsh-jingshen-0.5.2.tar.gz`，把下方路径换成实际文件路径。也可解压后在项目根目录执行 `npm pack --ignore-scripts` 生成标准包，再把安装路径换成生成的 `dsh-jingshen-0.5.2.tgz`。请先核实来源、版本和[包内许可及摘要](marketplace/RELEASE-VALIDATION.md)。
+已完成源码安装时可跳过。将下载的 GitHub 标签源码归档解压，进入项目根目录执行下列命令，先检查本地生成的包，再装入独立的测试 profile。核对版本、来源及[许可文件](marketplace/RELEASE-VALIDATION.md)。
 
 ```sh
-dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.2.tar.gz
+npm pack --ignore-scripts
+npm run check:licenses -- --archive ./dsh-jingshen-0.5.4.tgz
+dsh plugin --profile jingshen add "$PWD/dsh-jingshen-0.5.4.tgz"
 dsh --profile jingshen --no-open
 ```
 
@@ -76,15 +84,17 @@ dsh --profile jingshen --no-open
 
 ### 从已有实例升级
 
-例如从 0.5.1 升级，请留存 [0.5.1 归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.1.tar.gz)和[对应校验清单](https://github.com/fenglin233o/dsh-jingshen/blob/e7ec767f4117cd4af0d1bf523e69db7aebf82879/release/0.5.1/SHA256SUMS)。保留旧的宿主、插件、完整 `DSH_HOME` 和 `stateDir`，准备官方旧基线和新版本副本。在同一机器的独立目录[演练升级](docs/EVOLUTION.md)，检查新旧入口、个人改造、模型配置、会话和已撤回事项。需要重建的功能和未决冲突会阻止自动切换。不要直接覆盖安装目录或在旧 profile 上重新创建默认配置。
+从 0.5.2 升级继续使用同一版官方宿主。先停机保留原包、插件目录、个人改造、启动配置、完整 `DSH_HOME` 和外部 `stateDir`。在隔离副本上按[升级及回退步骤](docs/EVOLUTION.md)试装，核对主会话标识、旧消息、引用与授权。恢复原版时先另存所有新写入，再整套换回旧副本。切勿让旧程序直接写升级后的数据。更早的版本请先读该文档的分段说明。
 
 ## 使用
 
-精神 0.5.2 不支持 Claude。若模型设置中显示“精神不支持 Claude 模型”，请更换模型。插件只能根据可见的模型标识判断，无法识别所有经别名或网关隐藏的实际后端。请同时核实代理、子代理和外部代码工具的实际接收方。
+精神 0.5.4 不支持 Claude。若模型设置中显示“精神不支持 Claude 模型”，请更换模型。插件只能根据可见的模型标识判断，无法识别所有经别名或网关隐藏的实际后端。请同时核实代理、子代理和外部代码工具的实际接收方。
 
 点击画幅上的小肥鱼，从右上角选择主会话模型，再在底部输入框发送消息。缩小窗口后，工作可以继续，新到达的发言计入未读。右上角的管理按钮打开事务、权限、暂停、恢复和记录。点右上角电话进入通话，小肥鱼在中央放大。摄像头与屏幕共享从通话里的视觉按钮开启。仅在模型支持图像且你授权时才会向当前模型服务发送采样帧。宿主可保留图像附件，外部服务可能收费。开麦后会显示“等你开口”，检测到持续人声才显示“正在聆听”。说完稍停，可以看到“刚听到”的转写；环境嘈杂时，可以在语音选项调高开口阈值。
 
-本人发来的消息和空闲唤醒，都可以形成零条、一条或多条公开发言。精神可以一次讲完整件事。它选择继续时，先交付这一条，再在新的模型步骤里结合已交付内容决定要不要做事、另发一条或停下。普通草稿由同一模型复核，模型可采纳、修订、等待或保持安静。在你开的项目、你请它开的会话、它自己创建的工作会话中，只要精神参与，该次发布同样经过它。参与委派的本地原生子代理和团队成员保留各自的会话身份与消息来源。原生聊天的每条已中介答复旁显示“精神”，可以按原生消息编号查到公开决定。专用通讯窗只展示实际交付的消息和你发的话。
+**接着某一条聊。** 在手机上按住具体气泡，或在电脑上右键点选气泡，在操作菜单选择「回复」。键盘可聚焦消息后用 Shift+F10。输入框上方显示可取消的引用，发送后点引用卡可以返回原消息。精神也可以主动选择要回复的消息，分别回应多条问题，或者直接发言。双方都能对一条消息作表情回应或撤回自己的回应。原消息不可达时会提示。
+
+本人发来的消息和空闲唤醒，都可以形成零条、一条或多条公开发言。精神可以一次讲完整件事。它选择继续时，先交付这一条，再在新的模型步骤里结合已交付内容决定要不要做事、另发一条或停下。普通答复由看到实际工具结果的原生模型直接给出。遇到行动记录与明确说法冲突时，当前回合有一次核对机会。模型也可以明确拒绝、等待或保持安静。在你开的项目、你请它开的会话、它自己创建的工作会话中，只要精神参与，该次发布同样经过它。参与委派的本地原生子代理和团队成员保留各自的会话身份与消息来源。原生聊天的每条已中介答复旁显示“精神”，可以按原生消息编号查到公开决定。专用通讯窗只展示实际交付的消息和你发的话。
 
 工作时小肥鱼抱着笔记本打字。已授权的视频真正播放时才会出现玩手机的动作。[社交表情](docs/EXPRESSIONS.md)可以在工作或通话中独立播放。入队后还要等到浏览器实际可见，才能取得播放回执。在完全访问下，空闲时也可以选择告诉你一件事，或自行行动而不通知。开启语音、选择字幕、共享视频和连接已登录标签页的步骤见 [通话与视觉](docs/MEDIA.md)。
 
@@ -167,4 +177,4 @@ npm run check:licenses
 npm pack --ignore-scripts
 ```
 
-本版的验证范围见[0.5.2 验收记录](docs/ACCEPTANCE-0.5.2.md)。历史记录可查[0.5.1 实现与验证](docs/IMPLEMENTATION.md)。分发前须核对[仓库许可和独立权利](docs/LICENSING.md)。
+本版的验证范围见[0.5.4 验收](docs/ACCEPTANCE-0.5.4.md)。此前的验证见[0.5.2 对照](docs/ACCEPTANCE-0.5.2.md)和[0.5.1 实现与验证](docs/IMPLEMENTATION.md)。分发前须核对[仓库许可](LICENSE)和[版权通知](NOTICE)。

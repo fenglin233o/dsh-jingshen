@@ -280,7 +280,7 @@ export class HarnessBridge {
 
   /**
    * The last substantive input in the current open turn, only when authored by
-   * the owner. Runtime snapshots, the skill catalog and model-switch notices are bookkeeping;
+   * the owner. Runtime snapshots, the skill catalog, dialog links, continuation and model-switch notices are bookkeeping;
    * every other producer blocks borrowing an earlier human request. Closed
    * turns and restored historical requests supply no new owner authorization.
    * Reads native history without resuming the Session or using snapshotEvents.
@@ -290,6 +290,8 @@ export class HarnessBridge {
     nonempty(sessionId, 'sessionId')
     let beforeSeq: number | undefined, throughSeq: number | undefined
     let candidate: SpiritOwnerRequest | undefined
+    let transferStart: number | undefined
+    let handoff: { call: number; id: string; price?: number } | undefined
     for (;;) {
       signal.throwIfAborted()
       const page = await this.ctx.sessionController.events({
@@ -302,13 +304,41 @@ export class HarnessBridge {
       for (let index = page.records.length - 1; index >= 0; index--) {
         const event = page.records[index]!.event
         if (event.type === 'turn/end') return undefined
-        if (event.type === 'turn/start') return candidate
+        if (event.type === 'turn/start') return handoff || transferStart !== undefined && transferStart !== event.seq ? undefined : candidate
+        // A properly priced replacement is written *after* this turn's real
+        // input. Verify the native call and its range before looking past it.
+        if (handoff) {
+          if (handoff.price !== undefined) {
+            if (event.seq !== handoff.price || event.type !== 'compaction/prune') return undefined
+            delete handoff.price
+            continue
+          }
+          if (event.seq === handoff.call) {
+            const data = event.data
+            if (event.type !== 'tool/call' || !data || typeof data !== 'object' || Array.isArray(data)
+              || data.name !== 'jingshen_work' || data.callId !== handoff.id) return undefined
+            handoff = undefined
+          } else if (event.seq < handoff.call || event.type === 'user/message') return undefined
+        }
         if (event.type !== 'user/message' || candidate) continue
         const message = event.data
         if (!message || typeof message !== 'object' || Array.isArray(message)) return undefined
         const source = message.source
         if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined
+        if (source.kind === 'spirit-work') {
+          const op = event.surfaceOp, refs = event.sourceEventSeqs, start = source.startSeq
+          if (source.form !== 'notice' || !op || typeof op !== 'object' || Array.isArray(op) || op.op !== 'replace'
+            || !Array.isArray(refs) || refs.length < 3 || refs[1] !== event.seq - 1 || typeof refs[0] !== 'number'
+            || typeof start !== 'number' || typeof source.callId !== 'string' || !source.callId
+            || refs[0] <= start || refs[0] >= event.seq - 1 || op.startSeq !== refs[2] || op.endSeq !== refs.at(-1)
+            || !refs.slice(2).every(seq => typeof seq === 'number' && seq < start)) return undefined
+          if (transferStart !== undefined) return undefined
+          transferStart = start
+          handoff = { call: refs[0], id: source.callId, price: event.seq - 1 }
+          continue
+        }
         if (source.kind === 'runtime-context' || source.kind === 'model-selection'
+          || (source.kind === 'spirit-dialog' || source.kind === 'spirit-mediation') && source.form === 'notice'
           || source.kind === 'agent-instructions' && source.form === 'instructions'
           || source.kind === 'time-context' && source.form === 'snapshot'
           || source.kind === 'skill-catalog' && source.form === 'catalog') continue

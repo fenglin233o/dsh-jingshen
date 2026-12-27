@@ -1,0 +1,465 @@
+/* All camera, screen and film choices share the same inline permission surface. */
+.jingshen-window[data-phone] {
+  --call-header: 68px;
+  --call-pad-top: 0px;
+  --call-pad-bottom: 0px;
+  --call-pad-start: 0px;
+  --call-pad-end: 0px;
+}
+.jingshen-window[data-phone] .jingshen-header {
+  flex: none;
+  height: calc(var(--call-header) + var(--call-pad-top));
+  padding-block: calc(var(--call-pad-top) + 6px) 6px;
+}
+.jingshen-window[data-phone] .jingshen-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.jingshen-window[data-phone] .jingshen-icon svg { width: 21px; height: 21px; }
+.jingshen-window[data-phone]:not([data-video]) { container: call-window / size; }
+@container call-window (min-width: 700px) {
+  .jingshen-window:has(.spirit-vision-controls:not([hidden])) .jingshen-call-scene {
+    padding-inline-end: min(370px, 50cqw);
+  }
+}
+@container call-window (max-width: 699px) and (min-height: 650px) {
+  .jingshen-window:has(.spirit-vision-controls:not([hidden])) .jingshen-window-main { margin-top: min(286px, 42cqh); }
+  .jingshen-window:has(.spirit-vision-controls:not([hidden]) fieldset) .jingshen-window-main { margin-top: min(410px, 55cqh); }
+}
+.spirit-vision-controls {
+  position: absolute;
+  z-index: 6;
+  inset: calc(var(--call-header) + var(--call-pad-top) + 6px) calc(var(--call-pad-end) + 12px) auto calc(var(--call-pad-start) + 12px);
+  width: min(352px, calc(100% - var(--call-pad-start) - var(--call-pad-end) - 24px));
+  margin-inline-start: auto;
+  max-height: calc(100% - var(--call-header) - var(--call-pad-top) - var(--call-pad-bottom) - 18px);
+  padding: 10px 16px 16px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  color: var(--muted);
+  background: #fff;
+  border: 1px solid #dbe0f3;
+  border-radius: 22px;
+  box-shadow: 0 22px 55px -15px #24335938, 0 4px 14px -2px #32396118;
+  text-align: start;
+  font-size: 13px;
+  line-height: 1.6;
+  color-scheme: light;
+}
+.spirit-vision-controls > * { min-width: 0; }
+.spirit-vision-controls p { margin: 6px 0 11px; }
+.spirit-vision-controls fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+.spirit-vision-controls label { display: grid; gap: 5px; margin-block: 8px; min-width: 0; }
+.spirit-vision-controls input { min-width: 0; max-width: 100%; color: var(--ink); font: inherit; }
+.spirit-vision-controls input:not([type=checkbox]) {
+  width: 100%;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid #dce1f0;
+  background: #f9faff;
+}
+.spirit-vision-controls summary { cursor: pointer; padding: 10px 0; text-align: center; }
+.spirit-vision-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  width: 100%;
+  padding: 8px;
+  margin: 6px 0 0;
+  border: none;
+  border-radius: 13px;
+  background: #eff2fd;
+  color: var(--navy);
+  font-size: 14px;
+  font-weight: 550;
+  transition: background .16s ease;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.spirit-vision-controls button:hover:not(:disabled) { background: #e4eaff; }
+.spirit-vision-controls button:disabled { opacity: .6; }
+.spirit-vision-heading { display: flex; align-items: center; margin-inline-end: -7px; }
+.spirit-vision-heading h2 { margin: 0; flex: 1; color: var(--ink); font-size: 16px; font-weight: 650; }
+.spirit-vision-heading .spirit-panel-icon { margin: 0; width: 44px; background: transparent; border-radius: 50%; color: var(--muted); }
+.spirit-vision-heading .spirit-panel-icon:first-child { margin-inline-start: -13px; }
+.spirit-source-list button:not(.spirit-video-files) {
+  display: grid;
+  grid-template-columns: 44px 1fr 16px;
+  grid-template-rows: auto auto;
+  gap: 2px 12px;
+  align-content: center;
+  align-items: center;
+  padding: 14px;
+  background: #f4f6fc;
+  border-radius: 15px;
+  color: var(--ink);
+  text-align: start;
+}
+.spirit-source-list button + button:not(.spirit-video-files) { margin-top: 10px; }
+.spirit-source-list button > span {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  grid-row: 1 / span 2;
+  color: #4651b0;
+  border-radius: 14px;
+  background: #e1e6ff;
+}
+.spirit-source-list button:nth-child(2) > span { color: #18705d; background: #d4f0ea; }
+.spirit-source-list button > span svg { width: 24px; height: 24px; }
+.spirit-source-list button strong { font-weight: 620; font-size: 15px; }
+.spirit-source-list button small { font-size: 12px; color: var(--muted); font-weight: 400; }
+.spirit-source-list button > svg:last-child { color: #7b86a7; width: 16px; }
+.spirit-source-list button:not(.spirit-video-files) > svg { grid-column: 3; grid-row: 1 / span 2; }
+.spirit-source-list .spirit-video-files {
+  margin-block: 9px -6px;
+  color: var(--muted);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+}
+.spirit-video-files svg:first-child { width: 17px; }
+.spirit-vision-controls .spirit-vision-model { color: var(--navy); font-weight: 560; }
+.spirit-vision-controls label.spirit-vision-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 10px;
+  margin-block: 5px;
+  border-radius: 12px;
+  background: #f3f5fc;
+  color: var(--ink);
+  cursor: pointer;
+}
+.spirit-vision-check input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--iris); }
+.spirit-vision-controls button.spirit-vision-primary { background: var(--iris); color: #fff; font-weight: 570; }
+.spirit-vision-controls button.spirit-vision-primary:hover:not(:disabled) { background: #3d479b; }
+.spirit-vision-controls button.spirit-vision-stop { background: #fff1f2; color: #9a2948; }
+.spirit-vision-controls button.spirit-vision-stop:hover { background: #ffe5e8; }
+.spirit-vision-controls p.spirit-vision-message { color: #743c27; margin-bottom: 0; }
+.spirit-vision-toast {
+  position: absolute;
+  inset: calc(var(--call-header) + var(--call-pad-top) + 12px) 12px auto;
+  z-index: 4;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  padding: 10px 15px;
+  border-radius: 15px;
+  background: #171d34ed;
+  font-size: 13px;
+  color: white;
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 16px #1e223225;
+  pointer-events: none;
+}
+
+/* The live preview occupies its own flex row between the call identity and
+   controls. No subtitle, control bar or self-view is drawn into the pixels. */
+.jingshen-window[data-video] {
+  --call-header: 84px;
+  --call-fish: 78px;
+  --call-gutter: 17px;
+  color: #f4f7ff;
+  background: radial-gradient(ellipse at 45% -10%, #2b3857 0, #151e34 48%, #10182d 100%);
+  border-color: #384664;
+  box-shadow: 0 22px 70px #0c172542, 0 4px 16px #0b1a3440;
+  overflow: hidden;
+}
+.jingshen-window[data-video] .jingshen-header {
+  gap: 8px;
+  background: none;
+  border: none;
+  padding-inline: calc(var(--call-pad-start) + var(--call-gutter)) calc(var(--call-pad-end) + var(--call-gutter));
+}
+.jingshen-window[data-video] .jingshen-header-text { padding-left: calc(var(--call-fish) + 5px); }
+.jingshen-window[data-video] .jingshen-header h1 { font-size: 17px; color: #fff; letter-spacing: .05em; }
+.jingshen-window[data-video] .jingshen-icon { color: #e3e9ff; }
+.jingshen-window[data-video] .jingshen-icon:hover:not(:disabled),
+.jingshen-window[data-video] .jingshen-icon[aria-expanded="true"] { color: #fff; background: #ffffff24; }
+.jingshen-window[data-video] .jingshen-icon[data-capturing] { color: #afffe1; background: #64e7bb1f; }
+.spirit-sharing-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #ced9f4;
+  white-space: nowrap;
+}
+.spirit-sharing-label::before {
+  content: "";
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6fefc5;
+}
+.spirit-video-stage[hidden] { display: none; }
+.spirit-video-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+  margin-inline: calc(var(--call-pad-start) + var(--call-gutter)) calc(var(--call-pad-end) + var(--call-gutter));
+  background: #0c1223;
+  border-radius: 17px;
+  isolation: isolate;
+}
+.spirit-video-stage video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  border-radius: inherit;
+}
+@supports (width: 1cqw) {
+  .spirit-video-stage video {
+    width: min(100cqw, calc(100cqh * var(--frame-ratio, 1)));
+    height: min(100cqh, calc(100cqw / var(--frame-ratio, 1)));
+  }
+}
+/* Mirroring is purely for the user's front-camera preview. */
+.spirit-video-stage[data-lens="user"] video { transform: scaleX(-1); }
+.spirit-video-stage > span { position: absolute; color: #dfe4ff; font-size: 14px; }
+.jingshen-window[data-video] .jingshen-window-main {
+  flex: none;
+  position: static;
+  padding-bottom: var(--call-pad-bottom);
+}
+.jingshen-window[data-video] .jingshen-call-scene {
+  position: static;
+  display: block;
+  background: none;
+  overflow: visible;
+  padding: 11px calc(var(--call-pad-end) + var(--call-gutter)) 17px calc(var(--call-pad-start) + var(--call-gutter));
+}
+.jingshen-window[data-video] .jingshen-call-orbit {
+  position: absolute;
+  top: calc(var(--call-pad-top) + (var(--call-header) - var(--call-fish)) / 2);
+  left: calc(var(--call-pad-start) + var(--call-gutter) + 48px);
+  width: var(--call-fish);
+  height: var(--call-fish);
+  pointer-events: none;
+}
+.jingshen-window[data-video] .jingshen-call-orbit::before {
+  width: 78%;
+  background: radial-gradient(ellipse at 60% 35%, #f9f8ff, #cad5ff);
+  border: none;
+  box-shadow: 0 0 0 3px #ffffff12;
+}
+.jingshen-window[data-video] .spirit-voice {
+  position: static;
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: none;
+}
+.jingshen-window[data-video] .spirit-voice-status {
+  color: #bfcde9;
+  font-size: 13px;
+  line-height: 1.4;
+  background: transparent;
+  padding: 0;
+  max-width: 100%;
+  overflow: auto;
+  max-height: 5.6em;
+}
+.jingshen-window[data-video] .spirit-voice-status[data-error] { color: #ffd2c5; }
+.jingshen-window[data-video] .spirit-voice-caption { color: #fff; font-size: 15px; }
+.jingshen-window[data-video] .spirit-voice-heard { color: #cdd7ef; }
+.jingshen-window[data-video] :is(.spirit-voice-heard, .spirit-voice-caption) { max-width: min(100%, 70ch); }
+.jingshen-window[data-video] .spirit-voice-controls {
+  display: flex;
+  align-items: flex-start;
+  width: min(100%, 530px);
+  gap: clamp(4px, 5%, 27px);
+  margin-top: 9px;
+  max-width: 100%;
+}
+.jingshen-window[data-video] .spirit-voice-controls > button {
+  color: #f4f7ff;
+  order: 1;
+  min-width: 48px;
+  font-size: 12px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.jingshen-window[data-video] button[data-action="video-off"] { order: 2; }
+.jingshen-window[data-video] button[data-action="flip"] { order: 3; }
+.jingshen-window[data-video] .spirit-voice-controls button[data-action="interrupt"] { order: 4; }
+.jingshen-window[data-video] .spirit-voice-controls button[data-action="hangup"] { order: 5; }
+.jingshen-window[data-video] .spirit-voice-controls > button > svg {
+  width: 54px;
+  height: 54px;
+  padding: 15px;
+  background: #ffffff1c;
+  box-shadow: inset 0 0 0 1px #ffffff0a;
+  transition: background .18s ease, transform .18s ease;
+}
+.jingshen-window[data-video] .spirit-voice-controls > button:active:not(:disabled) > svg { transform: scale(.94); }
+.jingshen-window[data-video] .spirit-voice-controls > button:hover:not(:disabled) > svg { background: #ffffff36; }
+.jingshen-window[data-video] .spirit-voice-controls > button:not([data-mic-on])[data-action="mic"] > svg {
+  background: #f4f6ff;
+  color: #192444;
+}
+.jingshen-window[data-video] .spirit-voice-controls button[data-action="connect"] > svg { background: #71e5be; color: #102b2f; }
+.jingshen-window[data-video] .spirit-voice-controls button[data-action="hangup"] > svg { background: #ec495d; color: white; }
+.jingshen-window[data-video] .spirit-voice-controls button[data-action="hangup"]:hover > svg { background: #d9334e; }
+.jingshen-window[data-video] .spirit-voice-options {
+  inset: calc(var(--call-header) + var(--call-pad-top) + 6px) calc(var(--call-pad-end) + 12px) auto calc(var(--call-pad-start) + 12px);
+  max-height: calc(100% - var(--call-header) - var(--call-pad-top) - var(--call-pad-bottom) - 18px);
+  color-scheme: light;
+  color: var(--muted);
+}
+.jingshen-window[data-video] .jingshen-native-interactions { bottom: calc(var(--call-pad-bottom) + 108px); color: var(--ink); }
+
+/* A CSS viewport keeps Safari's inline camera, permissions and call controls together. */
+@media (max-width: 650px), (pointer: coarse) and (max-width: 1100px), (max-height: 500px) and (max-width: 1000px) {
+  .jingshen-window[data-video] {
+    --call-header: 76px;
+    --call-fish: 68px;
+    --call-gutter: 8px;
+    --call-pad-top: env(safe-area-inset-top, 0px);
+    --call-pad-start: env(safe-area-inset-left, 0px);
+    --call-pad-end: env(safe-area-inset-right, 0px);
+    --call-pad-bottom: env(safe-area-inset-bottom, 0px);
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100vh;
+    height: var(--jingshen-visible-height, 100dvh);
+    max-height: none;
+    border: none;
+    border-radius: 0;
+    transform: none;
+    z-index: 5;
+  }
+  .jingshen-window[data-video] .jingshen-header { gap: 3px; }
+  .jingshen-window[data-video] .spirit-video-stage { margin-inline: var(--call-pad-start) var(--call-pad-end); border-radius: 0; }
+  .jingshen-window[data-video] .jingshen-call-scene { padding-block: 10px 13px; }
+  .jingshen-window[data-video] .spirit-voice-controls > button > svg { width: 51px; height: 51px; padding: 14px; }
+  .spirit-vision-controls { inset-inline: calc(var(--call-pad-start) + 6px) calc(var(--call-pad-end) + 6px); width: auto; max-width: 385px; }
+  .spirit-vision-controls input:not([type=checkbox]) { font-size: 16px; }
+}
+@media (max-width: 365px) {
+  .jingshen-window[data-video] { --call-fish: 54px; --call-header: 66px; --call-gutter: 3px; }
+  .jingshen-window[data-video] .spirit-voice-controls > button > svg { width: 46px; height: 46px; padding: 12px; }
+  .jingshen-window[data-video] .spirit-voice-controls { gap: 6px; }
+  .jingshen-window[data-video] .jingshen-call-orbit { left: calc(var(--call-pad-start) + 44px); }
+  .jingshen-window[data-video] .jingshen-header-text { padding-left: calc(var(--call-fish) + 2px); }
+  .jingshen-window[data-video] .jingshen-header h1 { font-size: 15px; }
+  .jingshen-window[data-video] .spirit-sharing-label { font-size: 11px; }
+  .spirit-source-list button:not(.spirit-video-files) { padding: 11px; gap: 2px 8px; }
+}
+@media (max-height: 590px) {
+  .jingshen-window[data-phone] { --call-header: 56px; --call-fish: 52px; }
+  .jingshen-window[data-phone] .jingshen-header { min-height: 0; }
+  .jingshen-window[data-video] .spirit-voice-controls > button > svg { width: 44px; height: 44px; padding: 11px; }
+  .jingshen-window[data-video] .spirit-voice-controls { margin-top: 2px; gap: 8px; }
+  .jingshen-window[data-video] .jingshen-call-scene { padding-block: 5px; }
+  .jingshen-window[data-video] :is(.spirit-voice-heard, .spirit-voice-caption) { line-height: 1.45; max-height: 1.45em; font-size: 13px; }
+  .jingshen-window[data-video] .spirit-voice-status { max-height: 4.2em; font-size: 12px; }
+  .jingshen-window[data-video] .jingshen-native-interactions { bottom: calc(var(--call-pad-bottom) + 76px); }
+}
+/* Keep the entire portrait camera field visible on a wide desktop. The
+   rail is part of the call window, so voice and controls never cover it. */
+@media (min-width: 1050px) and (min-height: 591px) {
+  .jingshen-window[data-video]:has(video[data-portrait]) {
+    display: grid;
+    min-width: 630px;
+    left: clamp(330px, calc((100% + var(--jingshen-work-left) - var(--jingshen-work-right)) / 2), calc(100% - 330px));
+    grid-template-columns: minmax(0, 1fr) clamp(300px, 37%, 380px);
+    grid-template-rows: auto minmax(0, 1fr);
+    --call-gutter: 12px;
+  }
+  .jingshen-window[data-video]:has(video[data-portrait]) .jingshen-header { grid-column: 2; gap: 0; }
+  .jingshen-window[data-video]:has(video[data-portrait]) .jingshen-header-text { padding: 0; }
+  .jingshen-window[data-video]:has(video[data-portrait]) .spirit-video-stage {
+    grid-row: 1 / -1;
+    margin: 12px 0 12px 12px;
+  }
+  .jingshen-window[data-video]:has(video[data-portrait]) .jingshen-call-scene {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    padding-block: 0 26px;
+  }
+  .jingshen-window[data-video]:has(video[data-portrait]) .jingshen-call-orbit {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: 100%;
+    max-height: 330px;
+  }
+  .jingshen-window[data-video]:has(video[data-portrait]) .jingshen-call-orbit::before {
+    width: min(80cqw, 80cqh);
+    box-shadow: 0 0 0 8px #ffffff08, 0 0 0 9px #ffffff1c;
+  }
+  .jingshen-window[data-video]:has(video[data-portrait]) .spirit-voice-controls { gap: 9px; margin-top: 18px; }
+  .jingshen-window[data-video]:has(video[data-portrait]) .spirit-voice-controls button > svg { width: 47px; height: 47px; padding: 12px; }
+}
+
+/* Landscape phones get a full-height preview and a compact two-row keypad. */
+@media (max-height: 540px) and (min-width: 560px) {
+  .jingshen-window[data-video] {
+    --rail: clamp(196px, 27vw, 260px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) calc(var(--rail) + var(--call-pad-end));
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .jingshen-window[data-video] .spirit-video-stage {
+    grid-row: 1 / -1;
+    margin: var(--call-pad-top) 0 var(--call-pad-bottom) var(--call-pad-start);
+  }
+  .jingshen-window[data-video] .jingshen-header {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-rows: var(--call-header) 44px;
+    padding: var(--call-pad-top) calc(var(--call-pad-end) + 8px) 0 8px;
+    height: auto;
+    gap: 0;
+  }
+  .jingshen-window[data-video] .jingshen-header-actions { grid-column: 1 / -1; margin: 0; justify-content: space-evenly; }
+  .jingshen-window[data-video] .jingshen-call-orbit {
+    left: auto;
+    right: calc(var(--call-pad-end) + var(--rail) - var(--call-fish) - 50px);
+  }
+  .jingshen-window[data-video] .jingshen-call-scene { padding: 4px calc(var(--call-pad-end) + 10px) 8px 10px; }
+  .jingshen-window[data-video] .spirit-voice {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-evenly;
+    min-height: 0;
+    height: 100%;
+  }
+  .jingshen-window[data-video] .spirit-voice-controls { max-width: 180px; flex: none; flex-wrap: wrap; gap: 6px 12px; }
+  .jingshen-window[data-video="screen"] .spirit-voice-controls:has([data-action="mic"]) { max-width: 150px; }
+  .jingshen-window[data-video] .spirit-voice-controls > button { gap: 1px; }
+  .jingshen-window[data-video] :is(.spirit-voice-options, .spirit-vision-controls) {
+    inset: calc(var(--call-pad-top) + 8px) calc(var(--rail) + var(--call-pad-end) + 8px) auto calc(var(--call-pad-start) + 8px);
+    max-height: calc(100% - var(--call-pad-top) - var(--call-pad-bottom) - 16px);
+    width: auto;
+  }
+}
+@media (min-height: 360px) and (max-height: 540px) and (min-width: 560px) {
+  .jingshen-window[data-video] .spirit-voice-caption { max-height: 2.9em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spirit-vision-controls button, .jingshen-window[data-video] .spirit-voice-controls > button > svg { transition: none; }
+}

@@ -2,6 +2,14 @@
 
 0.5 的升级入口是管理员在宿主外独立运行的 `scripts/evolve.mjs`。普通模型调用没有切换整个安装的工具。只在已获授权的离线目录操作。本文的示例路径均为实验目录。
 
+## 从 0.5.2 到 0.5.4
+
+继续用官方 `0.4.0-rc.1`。先停机，将原包与 SHA-256、宿主、已有插件、启动配置、完整 `DSH_HOME`、外部 `stateDir` 和个人源码改造一起保存。保留链接的指向和权限。测试副本须与正式目录、工作区、外部收件渠道和凭据隔离。状态目录路径参与主会话标识，克隆到其他位置时须核实映射后的会话身份，避免生成另一段新历史。
+
+1. 只有全新 profile 才能套用默认配置。对于已经安装标准包的副本，保持启动参数和 profile 名称，使用同一宿主运行 `dsh plugin --profile jingshen add /绝对路径/dsh-jingshen-0.5.4.tgz`。使用源码归档时，先在解压目录执行 `npm pack --ignore-scripts` 生成标准包。有个人改造或链接安装时，按下方三棵树的迁移流程先检查改动及冲突，保留个人版本。
+2. 启动副本并重新加载客户端。首次打开会给主聊天增加接收会话、原消息 ID 和可见序号，增加独立的回应记录。原消息、游标和旧投递凭据继续使用。只有能确定唯一历史主会话时才归入旧跨会话发言。核对主会话 ID、旧气泡、项目、记忆依据、暂停的计划及权限。给一条旧气泡回复和回应，重启后再检查一次。主会话的[持续活动](CONTINUOUS-ACTIVITY.md)默认开启，按需显式关闭。
+3. 回退须先停机，隔离所有升级后的写入，整套恢复旧宿主、包、配置与完整状态，最后核对原文件、符号链接和可登录性。不要对升级后的数据库直接降包。两套历史不会自动合并。[四次启动回放](ACCEPTANCE-0.5.4.md)只在空白测试账号里创建资料，避免接触真实实例。
+
 ## 从 0.5.1 到 0.5.2
 
 目标是官方 0.4.0-rc.1。先停机，复制独立的旧宿主依赖树、插件目录、整个 `DSH_HOME`（含 profile、会话、工作区、计划和凭据）、外部状态目录、个人改造和相关启动配置。在权限受控的隔离副本试装。旧版 0.5.1 使用 0.3.0-rc.5。不要让两个进程同时操作一份数据。目录内的绝对路径、符号链接、外部工作区与外部收件渠道要分别检查，避免演练继续访问生产数据。
@@ -51,7 +59,7 @@
     "live": "/lab/instance/spirit",
     "upstream": "/lab/build/spirit-new",
     "baselineRef": "v0.4.6",
-    "upstreamRef": "0.5.2 local candidate",
+    "upstreamRef": "v0.5.4",
     "ports": "/lab/reviewed/spirit",
     "decisions": []
   }
@@ -145,7 +153,7 @@ git archive v0.4.6 | tar -x -C /lab/v046
 npm ci
 npm run build
 mkdir /lab/new-spirit
-tar -xzf /lab/dsh-jingshen-0.5.2.tgz -C /lab/new-spirit
+tar -xzf /lab/dsh-jingshen-0.5.4.tgz -C /lab/new-spirit
 node tests/evolution-runtime.mjs /lab/old /lab/new /lab/v046 /lab/isolated-run /lab/new-spirit/package
 ```
 

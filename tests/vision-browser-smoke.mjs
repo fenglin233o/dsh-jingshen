@@ -63,6 +63,7 @@ const binary = join(runtime, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
 await installWebProfile({ binary, home, profileName: 'spirit-vision', scratch, snapshot })
 writeFileSync(join(profile, 'cordis.patch.yml'), [
   '- id: dsh-spirit', '  config:', `    stateDir: ${JSON.stringify(state)}`, '    openIntervalMinutes: 0.08',
+  ...(process.env.SPIRIT_TEST_WORK_CONTEXT === '1' ? ['    experimentalWorkContext: true'] : []),
   '- id: agent-default-model', '  config:', '    provider: spirit-fixture', '    model: fixture-one',
   '- id: llm-pi-ai', '  config:', '    providers: {}',
   ...['llm-deepseek', 'llm-deepseek-account', 'session-title-llm'].flatMap(id => [`- id: ${id}`, '  disabled: true']),
@@ -206,17 +207,20 @@ try {
   if (await notice.isVisible()) await notice.getByRole('button', { name: /Continue|继续/u }).click()
   await openWindow()
   await poll(() => servedClientSha256, 'the browser receives the exact client JavaScript from this snapshot')
-  const preview = controls.locator('video')
+  const preview = page.locator('.jingshen-window video[aria-label=视觉预览]')
   const minimize = () => page.getByRole('button', { name: '缩小窗口', exact: true }).click()
   const phonePose = page.locator('.jingshen-launcher .spirit-fish[data-scene="video"]')
   const status = () => api('/vision')
   const returnToChat = () => page.getByRole('button', { name: '返回通讯', exact: true }).click()
   assert.equal((await status()).active, false)
-  const consent = async (remember = false) => {
+  const consent = async (remember = false, media = false) => {
+    await openWindow()
+    await controls.getByRole('button', { name: media ? '授权精神观看视频' : '摄像头', exact: true }).click()
     const share = controls.getByLabel('允许将所选画面连续发送给上述模型')
     await share.waitFor()
     assert(!await share.isChecked())
-    assert(await controls.getByRole('button', { name: '开启摄像头' }).isDisabled())
+    if (media) assert(await controls.getByLabel('授权精神观看本地视频').isDisabled())
+    else assert(await controls.getByRole('button', { name: '开启摄像头' }).isDisabled())
     await share.check()
     if (remember) await controls.getByLabel('允许将模型判断留作经验').check()
   }
@@ -290,6 +294,7 @@ try {
   await api('/model',{ provider:'spirit-fixture', model:'fixture-two' })
   await vision.click()
   await controls.getByText(/当前模型不支持图像/u).waitFor()
+  await controls.getByRole('button', { name: '摄像头', exact: true }).click()
   assert(await controls.getByRole('button', { name: '开启摄像头' }).isDisabled())
   await vision.click()
   await api('/model',{ provider:'spirit-fixture', model:'fixture-one' })
@@ -301,17 +306,17 @@ try {
   await api('/model',{ provider:'spirit-fixture', model:'fixture-two' })
   await poll(async () => !(await status()).active && await preview.evaluate(video => !video.srcObject),
     'changing the selected model releases the camera')
-  await vision.click()
+  assert.equal(await panel.isVisible(), false)
   await api('/model',{ provider:'spirit-fixture', model:'fixture-one' })
   await vision.click()
   const native = { textOnlyDisabled:true, switchRevoked:true, remembered:true }
 
   const initialRecords = materials().length
-  await consent()
+  await consent(false, true)
   await controls.getByLabel('授权精神观看本地视频').setInputFiles(file)
   const local = await playback('local file')
   await stopSharing()
-  await consent()
+  await consent(false, true)
   await controls.getByLabel('HTTPS 视频直链').fill(`https://127.0.0.1:${mediaPort}/fixture.webm`)
   await controls.getByRole('button', { name: '授权精神观看网络视频', exact: true }).click()
   await poll(async () => (await status()).authorizedVideo, 'HTTPS authorization')
@@ -321,7 +326,7 @@ try {
   await stopSharing()
 
   await api('/permissions', { mode: 'full' })
-  await consent()
+  await consent(false, true)
   await controls.getByLabel('允许自行选片的 HTTPS 域名').fill('vision-media.test')
   await controls.getByRole('button', { name: '授权精神从此域名选片', exact: true }).click()
   await poll(async () => (await status()).library?.host === 'vision-media.test', 'single-domain library authorization')
@@ -360,6 +365,7 @@ try {
   assert(automatic.some(entry => entry.images.length === 2))
   assert(automatic.every(entry => entry.sessionId === mainId && !entry.tools.length && entry.images.every(image => image.bytes > 0)))
   assert(!before.trace.some(entry => entry.images?.length && entry.purpose !== 'jingshen-vision'))
+  await vision.click()
   const captureReceipt = page.waitForResponse(response => new URL(response.url()).pathname === '/personal-spirit/api/vision/image')
   await controls.getByRole('button', { name: '发送当前画面', exact: true }).click()
   const receipt = await captureReceipt

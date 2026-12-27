@@ -7,6 +7,9 @@
  *
  * node tests/runtime-smoke.mjs --runtime /path/to/rc1-install --scratch /tmp/spirit-runtime-test
  * Use --suite open-activity to exercise the real idle timer in a separate profile.
+ * --suite activity | prefix | replies compares the same Web entry on two builds.
+ * The test driver and its companion always come from this checkout. Use --package
+ * for a reference build and --archive to check the installed tarball hashes.
  * Build Spirit first. The driver snapshots the package and uses an isolated DSH_HOME.
  */
 import assert from 'node:assert/strict'
@@ -29,6 +32,7 @@ import { verifyVoiceRuntime } from './voice-runtime.mjs'
 const FILE = fileURLToPath(import.meta.url)
 const PACKAGE = resolve(dirname(FILE), '..')
 const PROVIDER = 'spirit-fixture'
+const measured = probe => ['prefix', 'work', 'recovery'].includes(probe)
 const MARKER = '[[SPIRIT_RUNTIME_FIXTURE]]'
 const json = (res, status, value) => {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
@@ -62,6 +66,7 @@ function fixtureInput(message) {
 export const name = 'spirit-runtime-fixture'
 export const inject = ['llm', 'agents', 'agentPresets', 'agentTeams', 'subagents', 'jobs', 'permissionPresets', 'sandboxPolicy', 'sessionController',
   'sessionPersistence', 'workspaceRegistry', 'approval', 'webServer', 'attachments',
+  ...(measured(process.env.SPIRIT_TEST_PROBE) ? ['commands', 'tools', 'tokenMeter'] : []),
   ...(process.env.SPIRIT_TEST_WORLD === '1' ? ['mcpManager', 'im', 'imConnector', 'satori'] : [])]
 
 /** Test-only surface: authenticated loopback input and observation, never tools.execute(). */
@@ -85,6 +90,10 @@ export async function apply(ctx) {
     ctx.on(event, info => { lifecycle.push({ event, ...info }) })
   }
   const overflowOnce = new Set()
+  const probe = process.env.SPIRIT_TEST_PROBE
+  const work = probe === 'work' ? await import('./work-runtime.mjs') : undefined
+  const measure = measured(probe) ? (await import('./prefix-runtime.mjs')).prefixMeter(ctx, work?.observe) : undefined
+  const replyPlans = new Map()
   let autonomyBehavior = 'ack'
   let visionPlayUrl
   // Optional, explicitly labeled fault injection: persist normally, then delay exactly one flush completion.
@@ -126,7 +135,8 @@ export async function apply(ctx) {
     [/[帮幫]我.*check the calendar.*告[诉訴]我[几幾][点點]/iu, '我会 check the calendar，然后告诉你时间。'],
   ]
   const models = ['fixture-one', 'fixture-two', 'claude-fixture'].map(id => ({ provider: PROVIDER, id, name: `Deterministic protocol fixture: ${id}`,
-    inputModalities: visionFixture && id === 'fixture-one' ? ['text', 'image'] : ['text'], context: { contextWindow: 1_000_000 }, defaultMaxTokens: 4096,
+    ...(measured(probe) && id === 'fixture-two' ? { toolUpdate: 'addition-only' } : {}),
+    inputModalities: visionFixture && id === 'fixture-one' ? ['text', 'image'] : ['text'], context: { contextWindow: measured(probe) ? id === 'fixture-one' ? 131072 : 98304 : 1_000_000 }, defaultMaxTokens: 4096,
     reasoning: { efforts: [{ id: 'low', name: 'Fixture low' }, { id: 'high', name: 'Fixture high' }], defaultEffort: 'low' } }))
   class FixtureAdapter extends LlmAdapter {
     providerInfo() { return { id: PROVIDER, name: 'Local deterministic integration fixture' } }
@@ -141,15 +151,18 @@ export async function apply(ctx) {
       options.signal?.throwIfAborted()
       const toolName = name => options.tools?.some(tool => tool.name === `jingshen_${name}`) ? `jingshen_${name}` : `spirit_${name}`
       if (options.purpose === 'spirit-mediation') {
-        const { publicDraft, lastDelivery } = JSON.parse(options.messages[0].content[0].text)
-        const args = publicDraft.includes('PROBE_REVIEW_CHANGE')
+        const material = JSON.parse(options.messages[0].content[0].text)
+        const { publicDraft, lastDelivery } = material
+        const args = publicDraft.startsWith('只读回执')
+          ? { disposition: 'revise', text: '我看不到宿主状态和本地文件。', reason: '测试中模拟遗漏结果的复核。' }
+          : publicDraft.includes('PROBE_REVIEW_CHANGE')
           ? { disposition: 'revise', text: '我重新看过了，这才是我准备交付的答复。', reason: '按本轮实际请求修订测试草稿。' }
           : publicDraft.includes('PROBE_REVIEW_QUIET') || publicDraft === lastDelivery && !publicDraft.includes('PROBE_REVIEW_REPEAT')
             ? { disposition: 'silent', reason: '本轮选择安静。' }
           : publicDraft.includes('PROBE_REVIEW_RECONSIDER') ? { disposition: 'publish', reconsider: true, reason: '交付这一条后还有新的问题值得考虑。' }
           : { disposition: 'publish', reason: '已核对这条测试答复与本轮输入。' }
         trace.push({ at: new Date().toISOString(), sessionId: options.sessionId, provider: options.provider, model: options.model,
-          purpose: options.purpose, tools: (options.tools ?? []).map(tool => tool.name), decision: args.disposition })
+          purpose: options.purpose, tools: (options.tools ?? []).map(tool => tool.name), decision: args.disposition, ...(probe === 'activity' ? { material, args } : {}), measure: measure?.(options) })
         const block = { type: 'tool-call', id: randomUUID(), name: toolName('review_reply'), arguments: JSON.stringify(args) }
         yield { type: 'block-start', index: 0, blockType: block.type }
         yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: block.arguments }
@@ -162,9 +175,10 @@ export async function apply(ctx) {
       const afterLatest = options.messages.slice(options.messages.lastIndexOf(latest) + 1)
       const isReconsidering = afterLatest.some(message => message.source?.kind === 'spirit-mediation')
       if (options.purpose !== 'compaction' && overflowOnce.delete(options.sessionId)) {
+        measure?.(options, 'overflow')
         throw new LlmError('Controlled provider reports its context window exhausted', 'CONTEXT_WINDOW_EXCEEDED')
       }
-      const input = options.purpose !== 'compaction' && latest && fixtureInput(latest)
+      const input = options.purpose !== 'compaction' && latest && (replyPlans.get(textOf(latest)) ?? fixtureInput(latest))
       const contextMessage = options.messages.findLast(message => message.source?.kind === 'runtime-context'
         && textOf(message).includes('精神当前活动'))
       const contextLine = contextMessage && textOf(contextMessage).split('\n').find(line => line.startsWith('{"mainId":'))
@@ -191,7 +205,30 @@ export async function apply(ctx) {
         const index = (input.script.calls ?? []).findIndex((call, index) => !seen.has(callId(input.script.id, index))
           && !(/^(?:jingshen|spirit)_reply$/.test(call.name)
             && options.messages.some(message => message.role === 'assistant' && textOf(message) === call.args.text)))
-        if (index >= 0) next = { ...input.script.calls[index], id: callId(input.script.id, index) }
+        if (index >= 0 && (!input.script.deferWork || isReconsidering)) next = { ...input.script.calls[index], id: callId(input.script.id, index) }
+      }
+      const planned = work?.plan(options, latest, afterLatest, working)
+      if (planned) next = planned.call
+      if (probe === 'replies' && next?.args) {
+        // First directed replies must be possible using only what this
+        // adapter received, with no message IDs supplied by Web or SQLite.
+        const field = next.name === 'jingshen_react' ? 'messageId' : 'replyTo'
+        const reference = /^\$owner:(\d+)$/.exec(next.args[field])
+        if (reference) {
+          const owners = options.messages.filter(m => m.source?.kind === 'spirit-dialog').flatMap(m => {
+            const content = textOf(m)
+            return JSON.parse(content.slice(content.indexOf('{'))).ownerInputs ?? []
+          })
+          const id = owners[Number(reference[1])]?.id
+          assert(id && !id.startsWith('$'), 'no usable target in native inputs')
+          next.args = { ...next.args, [field]: id }
+        }
+      }
+      if (input?.packet && autonomyBehavior === 'reconsider' && !isReconsidering) {
+        next = { name: toolName('reply'), id: randomUUID(), args: { disposition: 'continue', text: '这是一条完整的自主消息。' } }
+      }
+      if (input?.script?.continueAfterHold && !isReconsidering) {
+        next = { name: toolName('reply'), id: randomUUID(), args: { disposition: 'continue', text: input.script.reply } }
       }
       const heldId = input?.script?.hold && (!isReconsidering || input.script.followup === undefined) ? input.script.id
         : input?.packet && autonomyBehavior === 'hold' ? input.packet.dispatchId : undefined
@@ -204,6 +241,10 @@ export async function apply(ctx) {
       trace.push({ at: new Date().toISOString(), sessionId: options.sessionId, provider: options.provider, model: options.model,
         reasoningEffort: options.reasoningEffort, purpose: options.purpose, tools: (options.tools ?? []).map(tool => tool.name),
         ...(isReconsidering ? { reconsidering: true } : {}),
+        measure: measure?.(options),
+        ...(probe === 'activity' || probe === 'replies' || probe === 'recovery' ? { inputs: options.messages.map(m => ({
+          role: m.role, id: m.id, kind: m.source?.kind, call: m.toolCallId, text: textOf(m),
+        })) } : {}),
         ...(working ? { working } : {}), ...(input?.script ? { scriptId: input.script.id } : {}),
         ...(visionFixture ? { images: nativeImages } : {}),
         ...(next ? { call: next } : {}), ...(input?.packet ? { opportunityId: input.packet.opportunity.id, dispatchId: input.packet.dispatchId } : {}),
@@ -232,7 +273,7 @@ export async function apply(ctx) {
         yield { type: 'text-delta', index: blockIndex, text }
         yield { type: 'block-end', index: blockIndex++, block: { type: 'text', text } }
       }
-      if (heldId && !next) {
+      if (heldId && (!next || input?.script?.continueAfterHold)) {
         await new Promise((resolveHold, reject) => {
           const finish = () => {
             heldStreams.delete(heldId)
@@ -247,15 +288,15 @@ export async function apply(ctx) {
           if (options.signal?.aborted) abort()
         })
       }
-      if (input?.packet && (autonomyBehavior === 'omit'
+      if (input?.script?.quietAfterTools && !next || input?.packet && (autonomyBehavior === 'omit'
         || (autonomyBehavior === 'say' || autonomyBehavior === 'vision-play') && !next)) {
         yield { type: 'usage', usage: { inputTokens: 0, outputTokens: 0 } }
         yield { type: 'finish', reason: { kind: 'stop' } }
         return
       }
-      if (input?.packet && autonomyBehavior === 'reconsider' || input?.script?.followup !== undefined && isReconsidering && !next) {
+      if (input?.packet && autonomyBehavior === 'reconsider' && isReconsidering || input?.script?.followup !== undefined && isReconsidering && !next) {
         const text = input?.packet
-          ? isReconsidering ? '再次看过以后，我另外想到一件事。' : 'PROBE_REVIEW_RECONSIDER。这是一条完整的自主消息。'
+          ? '再次看过以后，我另外想到一件事。'
           : input.script.followup
         yield { type: 'block-start', index: blockIndex, blockType: 'text' }
         yield { type: 'text-delta', index: blockIndex, text }
@@ -270,8 +311,11 @@ export async function apply(ctx) {
       const query = process.env.SPIRIT_TEST_MEMORY === '1' && latest && /^复现〔(.+)〕$/.exec(textOf(latest))
       const ids = query && working?.byName?.[query[1]]
       const answer = query ? ids?.length ? working.recollection[ids[0]].statement ?? '依据已改变，不能沿用' : '没有现行记录' : undefined
+      const observed = input?.script?.readProbe && afterLatest.filter(m => m.role === 'tool').map(textOf)
+      const found = observed && observed.length && observed.at(-1).match(/FILE-[a-f0-9]{16}/)?.[0]
       const block = next ? { type: 'tool-call', id: next.id, name: next.name, arguments: JSON.stringify(next.args) }
-        : { type: 'text', text: input?.script?.reply ?? ordinaryReply ?? answer ?? 'Controlled runtime fixture settled. No live-model reasoning was exercised.' }
+        : { type: 'text', text: found ? '只读回执 ' + found + ' 宿主会话数 ' + JSON.parse(observed[0]).total : planned?.text ?? input?.script?.reply ?? ordinaryReply ?? answer ?? (probe === 'replies' ? '好，我记下了。' : undefined) ?? 'Controlled runtime fixture settled. No live-model reasoning was exercised.' }
+      if (probe === 'activity') Object.assign(trace.at(-1), { generated: block, finish: next ? 'tool-calls' : 'stop' })
       yield { type: 'block-start', index: blockIndex, blockType: block.type }
       yield next ? { type: 'tool-call-delta', index: blockIndex, id: block.id, name: block.name, argumentsDelta: block.arguments }
         : { type: 'text-delta', index: blockIndex, text: block.text }
@@ -328,6 +372,13 @@ export async function apply(ctx) {
       || req.headers.origin && req.headers.origin !== origin) { json(res, 403, { error: 'Fixture local authorization required' }); return }
     try {
       const url = new URL(req.url, origin), route = url.pathname.slice('/__spirit-fixture'.length)
+      if (measure && req.method === 'POST' && route === '/prefix') return json(res, 200, await measure.control(await readBody(req)))
+      if (['replies', 'work', 'recovery'].includes(probe) && req.method === 'POST' && route === '/reply-plan') {
+        const { text, script } = await readBody(req)
+        assert(typeof text === 'string' && typeof script.id === 'string')
+        replyPlans.set(text, { script })
+        return json(res, 200, { ok: true })
+      }
       if (world && req.method === 'POST' && route === '/world') return json(res, 200, await world(await readBody(req)))
       if (req.method === 'GET' && route === '/ready') return json(res, 200, { ready: true, provider: PROVIDER, providers: ctx.llm.listProviders() })
       if (req.method === 'GET' && route === '/trace') return json(res, 200, { trace, lifecycle, published, held: [...heldStreams.keys()], pending: [...pending.values()].map(value => value.item) })
@@ -487,7 +538,10 @@ async function main() {
   const scratch = resolve(args.scratch ?? `/tmp/spirit-runtime-validation-${Date.now()}`)
   const packageSource = resolve(args.package ?? PACKAGE)
   const suite = args.suite ?? 'default'
-  assert(['default', 'open-activity', 'mediation', 'chat', 'voice', 'approval-ui', 'world', 'memory', 'presentation', 'activation'].includes(suite), `Unknown runtime suite ${suite}`)
+  const mode = args['work-mode'] ?? 'default'
+  assert(['active', 'off', 'default'].includes(mode))
+  const workTrial = mode !== 'off'
+  assert(['activity', 'work', 'prefix', 'replies', 'default', 'open-activity', 'mediation', 'chat', 'voice', 'approval-ui', 'world', 'memory', 'presentation', 'activation'].includes(suite), `Unknown runtime suite ${suite}`)
   const reportPath = join(scratch, 'report.json'), addressFile = join(scratch, 'runtime-address.json')
   const runtimeVersion = JSON.parse(readFileSync(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'))).version
   assert.equal(runtimeVersion, '0.4.0-rc.1', 'This controlled integration test targets an exact Harness generation')
@@ -509,7 +563,14 @@ async function main() {
   for (const dependency of ['zod', 'proper-lockfile']) symlinkSync(join(packageSource, 'node_modules', dependency), join(snapshot, 'node_modules', dependency), 'dir')
   const binary = join(runtime, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
   const archive = args.archive && resolve(args.archive)
-  if (archive) assert(['presentation', 'memory', 'world'].includes(suite), 'Use a supported isolated package suite')
+  if (archive) assert(['activity', 'work', 'prefix', 'replies', 'presentation', 'memory', 'world'].includes(suite), 'Use a supported isolated package suite')
+  if (suite === 'work' && args.flow === 'clock') {
+    assert(!archive, 'Clock injection is a second, explicitly configured test profile. Use a source snapshot.')
+    const patch = join(snapshot, 'cordis.patch.yml')
+    const declaration = "name: '@deepseek-ai/dsh-time-context'"
+    assert(readFileSync(patch, 'utf8').includes(declaration))
+    writeFileSync(patch, readFileSync(patch, 'utf8').replace(declaration, declaration + '\n            config:\n              refreshIntervalMs: 0'))
+  }
   await installWebProfile({ binary, home, profileName: 'spirit-runtime-test', scratch, snapshot, archive })
   if (archive) {
     const installed = join(profile, 'node_modules', packageName)
@@ -520,14 +581,14 @@ async function main() {
     }
   }
   writeFileSync(join(profile, 'cordis.patch.yml'), [
-    '- id: dsh-spirit', '  config:', `    stateDir: ${JSON.stringify(state)}`, '    concurrency: 2',
+    '- id: dsh-spirit', '  config:', ...(mode === 'default' ? [] : ['    experimentalWorkContext: ' + workTrial]), `    stateDir: ${JSON.stringify(state)}`, '    concurrency: 2',
     `    openIntervalMinutes: ${['open-activity', 'chat'].includes(suite) ? 0.05 : 0}`,
     '- id: agent-default-model', '  config:', `    provider: ${PROVIDER}`, '    model: fixture-one', '    reasoningEffort: low',
     ...['llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'session-title-llm'].flatMap(id => [`- id: ${id}`, '  disabled: true']),
     '- insert:',
     ...(suite === 'world' ? ['cordis-plugin-im-core', 'dsh-im', 'dsh-im-connector'].flatMap(name => [
       `    - id: test-${name}`, `      name: ${JSON.stringify(join(runtime, 'node_modules/@deepseek-ai', name, 'lib/index.js'))}`]) : []),
-    '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(fixtureEntry(scratch, join(snapshot, 'tests/runtime-smoke.mjs')))}`, '',
+    '    - id: spirit-runtime-fixture', `      name: ${JSON.stringify(fixtureEntry(scratch, FILE))}`, '',
   ].join('\n'))
   const token = randomBytes(32).toString('hex'), checks = [], nativeArtifacts = []
   let child, origin, browserUrl, bootNumber = 0, processError
@@ -588,7 +649,7 @@ async function main() {
     child = spawn(process.execPath, [...prefix, binary, '--profile', 'spirit-runtime-test', '--host', '127.0.0.1', '--port', '0', '--no-open'], {
       cwd: scratch, env: { ...process.env, DSH_HOME: home, SPIRIT_TEST_RUNTIME: runtime, SPIRIT_TEST_TOKEN: token, SPIRIT_TEST_ADDRESS_FILE: addressFile,
         ...(suite === 'approval-ui' ? { BREEZE_API_KEY: 'fixture-no-speech-permitted', SPIRIT_TEST_WIRE: join(scratch,'controlled.ndjson') } : {}),
-        SPIRIT_TEST_MEMORY: suite === 'memory' ? '1' : '0',
+        SPIRIT_TEST_PROBE: suite === 'work' && args.flow === 'recovery' ? 'recovery' : suite, SPIRIT_TEST_MEMORY: suite === 'memory' ? '1' : '0',
         SPIRIT_TEST_WORLD: suite === 'world' ? '1' : '0', SPIRIT_TEST_NATIVE_APPROVAL_UI: suite === 'approval-ui' ? '1' : '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -605,7 +666,13 @@ async function main() {
     }, 'fixture host startup', 60_000)
     cookie = await testLogin(await poll(() => browserUrl, 'Web login'), origin)
     await poll(async () => { const value = await request('/state', undefined, false); return value.mainId && value }, 'Spirit full mount', 45_000)
-    return request('/state', undefined, false)
+    const running = await request('/state', undefined, false)
+    if (packageManifest.version === '0.5.4') {
+      assert.equal(running.runtime.version, packageManifest.version)
+      assert.equal(running.experimentalWorkContext?.enabled ?? false, workTrial)
+      if (bootNumber === 1) assert.equal(running.runtime.runtimeHash, build.indexSha256)
+    }
+    return running
   }
   try {
     let panel = await boot(), mainId = panel.mainId
@@ -720,6 +787,17 @@ async function main() {
           { reports: played.map(e => ({ kind: e.kind, surface: e.playback.surface, visibleMs: e.playback.visibleMs })) })
         await complete(mainId)
       } finally { await browser.close() }
+      return
+    }
+    if (suite === 'work') {
+      const driver = args.flow === 'recovery' ? await import('./work-recovery.mjs') : await import('./work-runtime.mjs')
+      await driver.verify({ mainId, state, request, inspect, stop, boot, evidence, poll, scratch, complete,
+        web: () => browserUrl, turn, run, scriptText, workTrial, flow: args.flow })
+      return
+    }
+    if (['activity', 'prefix', 'replies'].includes(suite)) {
+      await (await import('./' + suite + '-runtime.mjs')).verify({ mainId, state, request, inspect, stop, boot, evidence, poll, scratch,
+        complete, web: () => browserUrl, turn, run, scriptText, legacy: packageManifest.version === '0.5.2' })
       return
     }
     if (suite === 'memory') {

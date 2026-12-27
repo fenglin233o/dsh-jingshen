@@ -65,10 +65,10 @@ export function isolatedProfile(root) {
   }
 
   let main
-  async function boot(phase, runtime, check) {
+  async function boot(phase, runtime, check, expectedVersion = '0.5.4') {
     const upgraded = version(runtime) === '0.4.0-rc.1'
     const manifest = json(join(plugin, 'package.json'))
-    assert.equal(manifest.version, upgraded ? '0.5.2' : '0.5.1')
+    assert.equal(manifest.version, expectedVersion)
     assert.equal(manifest.engines.dsh, version(runtime))
     if (upgraded) for (const part of ['lib/history-worker.js', 'kernel/names.wasm']) assert(existsSync(join(plugin, part)))
     const address = join(root, phase + '.json'), token = randomBytes(32).toString('hex')
@@ -112,6 +112,11 @@ export function isolatedProfile(root) {
       assert([401, 403].includes(noLogin.status), 'A fresh, unauthenticated client must not read the panel')
       await noLogin.body?.cancel()
       assert.deepEqual((await fixture('/ready')).providers.map(p => p.id), ['spirit-fixture'])
+      if (manifest.version === '0.5.4') {
+        assert.equal(initial.runtime.version, manifest.version)
+        assert.equal(initial.runtime.runtimeHash, hash(join(plugin, 'lib/index.js')))
+        assert.equal(initial.experimentalWorkContext?.enabled ?? false, phase !== 'off')
+      }
       main ??= initial.mainId
       assert.equal(initial.mainId, main)
       assert.equal(initial.permissions.mode, 'ask')
@@ -124,9 +129,9 @@ export function isolatedProfile(root) {
         return JSON.parse(message.content.map(part => part.text).join(''))
       }
       const chat = () => request('/chat?after=0&limit=100')
-      const ask = async (expected, name = '校对') => {
+      const ask = async (expected, name = '校对', replyTo) => {
         const previous = (await chat()).messages.at(-1)?.cursor ?? 0
-        await request('/chat', { requestId: randomUUID(), text: '复现〔' + name + '〕' })
+        await request('/chat', { requestId: randomUUID(), text: '复现〔' + name + '〕', replyTo })
         const reply = await poll(async () => (await chat()).messages.find(m => m.cursor > previous && m.author === 'spirit'), 'fish chat')
         assert.equal(reply.text, expected)
         await poll(async () => (await fixture('/inspect?sessionId=' + encodeURIComponent(main))).status === 'idle', 'conversation settlement')
@@ -158,31 +163,35 @@ export function isolatedProfile(root) {
 async function upgrade() {
   const [base, target, oldTgz, newTgz, root] = process.argv.slice(2).map(p => resolve(p))
   assert(root && !existsSync(root), 'Supply old and new CLI roots, each tarball and a fresh, disposable test directory')
-  assert.equal(version(base), '0.3.0-rc.5')
+  const sameHost = version(base) === '0.4.0-rc.1'
+  const sourceVersion = sameHost ? '0.5.2' : '0.5.1'
+  const targetVersion = sameHost ? '0.5.4' : '0.5.2'
+  if (!sameHost) assert.equal(version(base), '0.3.0-rc.5')
   assert.equal(version(target), '0.4.0-rc.1')
-  assert.equal(hash(oldTgz), 'ac4e3e51fce7dc40e4f9cd0368681d9c5c78302e1c0a824a1fc96e735e72bd9d')
+  assert.equal(hash(oldTgz), sameHost ? '4f356cb5f980ec887a7ff178a81e1e17a980e6086bd0c132d0d30b206793708d' : 'ac4e3e51fce7dc40e4f9cd0368681d9c5c78302e1c0a824a1fc96e735e72bd9d')
   const { live, install, add, boot: start } = isolatedProfile(root)
   const before = join(root, 'before'), after = join(root, 'after')
-  const candidate = join(root, 'dsh-jingshen-0.5.2.tgz')
+  const candidate = join(root, 'dsh-jingshen-' + targetVersion + '.tgz')
   cpSync(newTgz, candidate)
   const report = { node: process.version, system: process.platform, fixture: 'local scripted provider, no live inference',
-    archives: { '0.5.1': hash(oldTgz), '0.5.2': hash(candidate) }, boots: [] }
+    archives: { [sourceVersion]: hash(oldTgz), [targetVersion]: hash(candidate) }, boots: [] }
   let premise, childMemory, corrected, workspace, project, schedule, originalRecords, priorChat
   const scheduleTitle = '核对本地测试记录', migratedTitle = '核对升级测试记录'
   const inspectDb = (dir, upgraded) => {
     const storage = name => json(join(dir, 'home/storages', name + '.json'))
     const workspaces = storage('workspace'), schedules = storage('schedule')
-    assert.equal(workspaces.unit.version, upgraded ? 3 : 2)
-    assert.equal(schedules.unit.version, upgraded ? 3 : 2)
+    assert.equal(workspaces.unit.version, sameHost || upgraded ? 3 : 2)
+    assert.equal(schedules.unit.version, sameHost || upgraded ? 3 : 2)
     const entry = schedules.tables.tasks[schedule.id]
     assert.equal(entry.status, 'paused')
     assert.equal(entry.record.title, upgraded ? migratedTitle : scheduleTitle)
-    if (upgraded) assert.deepEqual(entry.target.create.destination, { kind: 'workspace', workspaceId: workspace.id })
+    if (sameHost || upgraded) assert.deepEqual(entry.target.create.destination, { kind: 'workspace', workspaceId: workspace.id })
     else assert.equal(entry.target.create.cwd, workspace.path)
     const db = new DatabaseSync(join(dir, 'state/personal.sqlite'), { readOnly: true })
     try {
       assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok')
-      assert.equal(!!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='spirit_projection_v1'").get(), upgraded)
+      assert.equal(!!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='spirit_projection_v1'").get(), sameHost || upgraded)
+      assert.equal(!!db.prepare("SELECT 1 FROM pragma_table_info('spirit_chat_message') WHERE name='reply_id'").get(), sameHost && upgraded)
       assert.equal(!!db.prepare('SELECT 1 FROM spirit_memory WHERE id=?').get(corrected?.id ?? ''), upgraded)
     } finally { db.close() }
     return { workspace: workspaces.unit.version, schedule: schedules.unit.version,
@@ -190,7 +199,7 @@ async function upgrade() {
   }
 
   async function boot(phase, runtime) {
-    const upgraded = runtime === target
+    const upgraded = phase === 'upgrade' || phase === 'restart'
     const checks = await start(phase, runtime, async ({ main, invoke, fixture, request, ask }) => {
       const chat = () => request('/chat?after=0&limit=100')
       if (phase === 'original') {
@@ -224,12 +233,21 @@ async function upgrade() {
       const stateBefore = await request('/state')
       if (phase !== 'restart') {
         assert.deepEqual(stateBefore.memories, originalRecords)
-        if (phase !== 'original') await ask(childMemory.statement)
+        if (phase !== 'original') await ask(childMemory.statement, '校对', sameHost && upgraded ? priorChat.id : undefined)
       }
       if (phase === 'upgrade') {
         corrected = await request('/memory', { id: premise.id, action: 'correct', correction: { statement: '原件只能在馆内查看' } })
         await invoke('schedule_edit', { id: task.id, action: 'update', title: migratedTitle }, project.sessionId)
         assert.equal((await lookup()).title, migratedTitle)
+      }
+      if (sameHost && upgraded) {
+        if (phase === 'upgrade') await request('/chat/reaction', { messageId: priorChat.id, emoji: '😄' })
+        const entries = (await chat()).messages
+        assert.equal(entries.find(item => item.id === priorChat.id).reactions[0].emoji, '😄')
+        const linked = entries.filter(item => item.replyTo?.id === priorChat.id)
+        assert.equal(linked.length, 1)
+        assert.equal(linked[0].replyTo.text, priorChat.text)
+        assert.equal(linked[0].author, 'owner')
       }
       if (upgraded) {
         await ask('依据已改变，不能沿用')
@@ -241,8 +259,8 @@ async function upgrade() {
         assert.deepEqual(current.memories.find(item => item.id === childMemory.id)?.meaning.blockedBy, [premise.id])
         assert.equal(current.memories.find(item => item.id === corrected.id)?.provenance.kind, 'owner')
       }
-    })
-    report.boots.push({ ...checks, storage: inspectDb(live, upgraded), oldChat: true,
+    }, upgraded ? targetVersion : sourceVersion)
+    report.boots.push({ ...checks, ...(sameHost && upgraded ? { oldMessageReplyAndReaction: true } : {}), storage: inspectDb(live, upgraded), oldChat: true,
       sameWorkspace: true, pausedSchedule: true, oldGroundUsable: !upgraded })
   }
   await install(base, oldTgz)

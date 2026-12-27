@@ -1,5 +1,7 @@
 # 精神 · 发行与市场收录
 
+**[0.5.4](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.4) 在 GitHub 发布源码。** 适配官方宿主 0.4.0-rc.1，未发布 npm，未提交市场。见[更新说明](release-notes.md)和[验证范围](../docs/ACCEPTANCE-0.5.4.md)。
+
 **[0.5.2](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.2) 已在 GitHub 发布，未发布 npm、未提交市场、未生成公开索引。** 目标为 DeepSeek Harness `0.4.0-rc.1`。已发布的 [0.5.1](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 使用 `0.3.0-rc.5`。旧版本调研、收录历史和当时的命令可查[0.5.1 发行记录](https://github.com/fenglin233o/dsh-jingshen/blob/e7ec767f4117cd4af0d1bf523e69db7aebf82879/marketplace/README.md)。
 
 ## 先判断渠道能否承载新许可
@@ -26,7 +28,7 @@ npm run check
 npm run check:licenses -- --installed
 npm run check --prefix marketplace
 npm pack --ignore-scripts
-npm run check:licenses -- --archive ./dsh-jingshen-0.5.2.tgz
+npm run check:licenses -- --archive ./dsh-jingshen-0.5.4.tgz
 ```
 
 市场子目录是独立的私有工具包。`check-release.mjs` 核对真实的 npm 打包清单、版本、宿主要求、入口、补丁、通知、双语文案和 `@deepseek-ai/dsh-plugin-market-index@0.4.0-rc.1` 解析结果。输出的 `ready` 表示包与索引的结构检查通过。草案还会输出 `approvedForDistribution: false`。安装与使用须另按[安装包复核](RELEASE-VALIDATION.md)执行。

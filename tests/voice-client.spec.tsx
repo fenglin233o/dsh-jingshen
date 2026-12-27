@@ -42,7 +42,7 @@ async function mount(output: VoiceAvailability['output'] = null, detectedVoices:
   openedSetup?: VoiceAvailability['setup']
   status?: () => Pick<VoiceAvailability, 'output' | 'setup'>
   saveBreezeKey?: (key: string) => Promise<void>
-  speech?: (signal?: AbortSignal | null) => Response
+  speech?: (signal?: AbortSignal | null) => Response | Promise<Response>
   transcription?: string
   microphone?: () => Promise<MediaStream>
   addWorklet?: () => Promise<void>
@@ -130,6 +130,7 @@ async function mount(output: VoiceAvailability['output'] = null, detectedVoices:
       select.value = value
       select.dispatchEvent(new Event('change', { bubbles: true }))
     }),
+    withdraw: (id: string) => act(async () => emit({ type: 'withdrawn', id })),
     speak: (text: string) => act(async () => emit({ type: 'speech', message: { id: text, text, sequence: ++sequence } })),
     disconnect: () => act(async () => { const controller = stream; stream = undefined; controller?.close() }),
   }
@@ -371,4 +372,36 @@ it('仅转写的通话显示实际交付的回复，挂断后清除字幕', asyn
   expect(view.calls).not.toContain('speech')
   await view.click('挂断')
   expect(view.element.querySelector('.spirit-voice-caption')).toBeNull()
+})
+
+it('撤回画面只移除对应字幕和待播或正在播放的语句，保留其余通话', async () => {
+  const view = await mount(breeze, [], { speech: pcm })
+  await view.click('接通朗读')
+  await view.speak('镜头一')
+  await view.speak('镜头二')
+  await view.speak('另一项工作')
+  await view.withdraw('镜头二')
+  expect(view.stopAudio).not.toHaveBeenCalled()
+  expect(view.element.querySelector('.spirit-voice-caption')?.textContent).toBe('精神：镜头一')
+  await view.withdraw('镜头一')
+  expect(view.stopAudio).toHaveBeenCalledOnce()
+  expect(view.calls.filter(action => action === 'speech')).toHaveLength(2)
+  expect(view.element.querySelector('.spirit-voice-caption')?.textContent).toBe('精神：另一项工作')
+  expect(view.calls).not.toContain('interrupt')
+  expect(view.calls).not.toContain('hangup')
+  await view.withdraw('另一项工作')
+  expect(view.element.querySelector('.spirit-voice-caption')).toBeNull()
+  expect(view.find('打断朗读').disabled).toBe(true)
+})
+
+it('撤回正在获取的声音不因迟到的响应再次播放', async () => {
+  const pending = Promise.withResolvers<Response>()
+  const view = await mount(breeze, [], { speech: () => pending.promise })
+  await view.click('接通朗读')
+  await view.speak('旧的画面')
+  await view.withdraw('旧的画面')
+  await act(async () => pending.resolve(pcm()))
+  expect(view.element.querySelector('.spirit-voice-caption')).toBeNull()
+  expect(view.find('打断朗读').disabled).toBe(true)
+  expect(view.stopAudio).not.toHaveBeenCalled()
 })

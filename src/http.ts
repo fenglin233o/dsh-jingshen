@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
 import type { PersonalService } from './service.ts'
 import type { AccessMode } from './control.ts'
-import { ChatInput, type ChatSubmission } from './conversation.ts'
+import { ReactionInput, type ReactionRequest, ChatInput, type ChatSubmission } from './conversation.ts'
 import { handleVoiceHttp } from './voice-http.ts'
 import type { VoiceService } from './voice-service.ts'
 
@@ -14,7 +14,8 @@ export interface SpiritHttpRuntime {
   records?(known?: string): Promise<{ stamp: string; status: unknown; bytes?: Uint8Array }>
   permissions(mode: AccessMode): Promise<unknown>
   control(action: 'pause' | 'resume' | 'stop' | 'recover'): Promise<unknown>
-  chat(input: { after?: number; before?: number; limit: number }): Promise<unknown> | unknown
+  react(input: ReactionRequest, signal: AbortSignal): Promise<unknown>
+  chat(input: { after?: number; before?: number; reactionsAfter?: number; limit: number }): Promise<unknown> | unknown
   postChat(input: ChatSubmission, signal: AbortSignal): Promise<unknown>
   currentModel(): Promise<unknown> | unknown
   selectModel(input: z.infer<typeof modelSelectionInput>, signal: AbortSignal): Promise<unknown>
@@ -78,10 +79,14 @@ export function registerHttp(ctx: Context, service: PersonalService, mainId: str
       if (runtime.expressionHttp && await runtime.expressionHttp(req, res, path, access)) return
       if (runtime.voice && await handleVoiceHttp(runtime.voice, req, res, path, access)) return
       if (path === '/personal-spirit/api/chat' && req.method === 'GET') {
+        const reactions = url.searchParams.get('reactionsAfter')
         const after = url.searchParams.get('after'), before = url.searchParams.get('before')
         if (after !== null && before !== null) throw new Error('同一次读取只能指定一个聊天游标')
         const limit = cursor.pipe(z.number().min(1).max(100)).parse(url.searchParams.get('limit') ?? '40')
-        reply(200, await runtime.chat({ limit, ...(after !== null ? { after: cursor.parse(after) } : {}), ...(before !== null ? { before: cursor.parse(before) } : {}) })); return
+        reply(200, await runtime.chat({ limit, ...(reactions !== null ? { reactionsAfter: cursor.parse(reactions) } : {}), ...(after !== null ? { after: cursor.parse(after) } : {}), ...(before !== null ? { before: cursor.parse(before) } : {}) })); return
+      }
+      if (path === '/personal-spirit/api/chat/reaction' && req.method === 'POST') {
+        reply(200, await runtime.react(ReactionInput.parse(await read(2048)), access.signal)); return
       }
       if (path === '/personal-spirit/api/chat' && req.method === 'POST') {
         reply(202, await runtime.postChat(ChatInput.parse(await read(65_536)), access.signal)); return

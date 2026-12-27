@@ -25,4 +25,5 @@ export interface VoiceAvailability {
 export type VoiceEvent =
   | { type: 'ready' | 'heartbeat' }
   | { type: 'closed'; reason: string }
+  | { type: 'withdrawn'; id: string }
   | { type: 'speech'; message: VoiceDelivery }

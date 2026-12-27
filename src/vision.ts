@@ -11,6 +11,8 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { ownerRoute } from './web-access.ts'
+import type { VoiceService } from './voice-service.ts'
+import type { SpeechFrame } from './voice-vision.ts'
 import { permittedVideoUrl, videoHost } from './vision-url.ts'
 import { admitImage, changed, observeScene, requireVision, sameRoute, VisionError,
   type Sample, type SampleTime, type VisionRequest, type VisionRoute } from './vision-model.ts'
@@ -28,9 +30,12 @@ const key = z.string().min(1).max(300)
 const routeInput = z.object({ provider: key, model: key, reasoningEffort: key.optional() }).strict()
 const startInput = z.object({
   source: sourceInput, allowedHost: z.string().max(253).optional(),
+  call: uuid.optional(),
   route: routeInput, registration: uuid, shareWithModel: z.literal(true), remember: z.boolean(),
 }).strict()
 const tokenInput = z.object({ token: uuid }).strict()
+const pollInput = tokenInput.extend({ call: uuid.optional() })
+const speechInput = z.object({ call: uuid, grant: uuid, request: uuid }).strict()
 const jpeg = z.string().min(32).max(1_350_000).regex(/^[A-Za-z0-9+/]+={0,2}$/)
 const frameInput = tokenInput.extend({
   seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -38,6 +43,7 @@ const frameInput = tokenInput.extend({
   mediaTime: z.number().nonnegative().finite().optional(),
   commandId: uuid.optional(),
   data: jpeg.optional(),
+  speech: speechInput.optional(),
 }).strict()
 const imageInput = tokenInput.extend({ requestId: uuid, capturedAt: z.number().int(),
   commandId: uuid.optional(), data: jpeg,
@@ -60,6 +66,8 @@ type Grant = {
 }
 type Capture = {
   disposeLogin?: () => void
+  call?: { id: string; dispose: () => void }
+  scene: AbortController; formerToken?: string; seq: number; lastSpeechAt?: number
   token: string; source: Source; expires: number; deadline: number; grant: Grant
   command?: WatchCommand; playingUntil?: number; last?: SampleTime
   library?: { host: string; selected?: string }
@@ -105,36 +113,67 @@ export class LiveVision {
     const library = allowedHost === undefined ? undefined : { host: videoHost(allowedHost) }
     const token = randomUUID(), now = this.now()
     this.failure = undefined
-    this.capture = { token, source, grant, expires: now + leaseMs, deadline: now + limitMs,
+    const capture: Capture = this.capture = { token, source, grant, expires: now + leaseMs, deadline: now + limitMs,
+      scene: new AbortController(), seq: 0,
       recent: [], sentImages: [], library, nextSample: now }
     const login = grant.login
     if (login) {
-      const revoked = () => this.stop(token, '登录已结束。')
+      const revoked = () => this.stop(capture.token, '登录已结束。')
       login.addEventListener('abort', revoked, { once: true })
       this.capture.disposeLogin = () => login.removeEventListener('abort', revoked)
     }
     return token
   }
 
-  owns(token: string, login: AbortSignal): boolean {
-    return !login.aborted && this.capture?.token === token && this.capture.grant.login === login
+  owns(token: string, login: AbortSignal, stopping = false): boolean {
+    const capture = this.capture
+    return !login.aborted && !!capture && capture.grant.login === login
+      && (capture.token === token || stopping && capture.formerToken === token)
+  }
+
+  bindCall(token: string, call: { id: string; signal: AbortSignal }): void {
+    const capture = this.require(token)
+    // Separately selected files/domains may keep playing with the panel minimized.
+    if (capture.source === 'video' || capture.source === 'video-library') return
+    call.signal.throwIfAborted()
+    if (capture.call) {
+      if (capture.call.id !== call.id) throw new VisionError('画面已关联另一通话。')
+      return
+    }
+    const revoke = () => this.stop(capture.token, '通话已结束。')
+    call.signal.addEventListener('abort', revoke, { once: true })
+    capture.call = { id: call.id, dispose: () => call.signal.removeEventListener('abort', revoke) }
+  }
+
+  switchCamera(token: string) {
+    const capture = this.require(token)
+    if (capture.source !== 'camera') throw new VisionError('仅摄像头可以翻转镜头。')
+    this.clearScene(capture)
+    capture.formerToken = token
+    capture.token = randomUUID()
+    return { token: capture.token, deadline: capture.deadline }
   }
 
   private clearScene(capture: Capture) {
+    capture.scene.abort()
+    capture.scene = new AbortController()
     capture.pending?.abort()
     capture.pending = undefined
     capture.previous = undefined
     capture.recent = []
     capture.last = undefined
+    capture.lastSpeechAt = undefined
     capture.playingUntil = undefined
   }
 
   stop(token?: string, error?: string): void {
-    if (token && this.capture?.token !== token) return
+    // The user can close the call before the switch response with its new token has arrived.
+    if (token && this.capture?.token !== token && this.capture?.formerToken !== token) return
     const capture = this.capture
     this.capture = undefined
     this.failure = error
     capture?.disposeLogin?.()
+    capture?.call?.dispose()
     if (capture) this.clearScene(capture)
   }
 
@@ -168,19 +207,31 @@ export class LiveVision {
     if (capture.sentImages.length > 32) capture.sentImages.shift()
   }
 
-  frame({ token, data, commandId, ...time }: z.infer<typeof frameInput>): boolean {
+  frame({ token, data, commandId, speech, ...time }: z.infer<typeof frameInput>,
+    stage?: (frame: SpeechFrame, data: string) => boolean): boolean {
     const capture = this.require(token)
     const previous = capture.last
-    if (!this.recent(time.capturedAt) || previous && (time.seq <= previous.seq || time.capturedAt < previous.capturedAt)) return false
+    // VAD closes after a pause. A live heartbeat may have arrived since the last voiced syllable.
+    // Don't retime that picture to the end of the pause or roll the playback clock backwards.
+    if (!this.recent(time.capturedAt) || time.seq <= capture.seq
+      || previous && time.capturedAt < previous.capturedAt - (speech ? 2000 : 0)) return false
     if (capture.command?.id !== commandId) return false
     if (isPlayer(capture.source) && (capture.source !== 'tab-video' || time.mediaTime !== undefined)) {
       if (capture.command?.action !== 'play' || capture.command.expires <= this.now() || time.mediaTime === undefined) return false
-      if (previous?.mediaTime !== undefined && time.mediaTime > previous.mediaTime) capture.playingUntil = this.now() + freshMs
+      if (!speech && previous?.mediaTime !== undefined && time.mediaTime > previous.mediaTime) capture.playingUntil = this.now() + freshMs
+    }
+    if (speech) {
+      if (capture.lastSpeechAt !== undefined && time.capturedAt <= capture.lastSpeechAt) return false
+      const signal = capture.scene.signal
+      const current = () => !signal.aborted && this.current()?.token === token
+      if (!data || !stage?.({ source: capture.source, time, route: capture.grant.route, signal, current }, data)) return false
+      capture.lastSpeechAt = time.capturedAt
     }
     capture.expires = this.now() + leaseMs
-    capture.last = time
+    capture.seq = time.seq
+    if (!previous || time.capturedAt >= previous.capturedAt) capture.last = time
     // Playback heartbeats stay responsive while generation is pending. There is no backlog of stale pixels.
-    if (data && !capture.pending && this.now() >= capture.nextSample) void this.infer(capture, time, data)
+    if (!speech && data && !capture.pending && this.now() >= capture.nextSample) void this.infer(capture, time, data)
     return true
   }
 
@@ -246,8 +297,11 @@ export class LiveVision {
     capture.playbackError = failed ? 'media-unavailable' : undefined
   }
 
-  snapshot(): VisionSnapshot {
+  snapshot(mayRead?: (scene: AbortSignal) => boolean): VisionSnapshot {
     const capture = this.current()
+    if (capture && mayRead && capture.source !== 'video' && capture.source !== 'video-library' && !mayRead(capture.scene.signal)) {
+      return { active: false, watching: false, authorizedVideo: false }
+    }
     if (!capture) return { active: false, watching: false, authorizedVideo: false, ...(this.failure ? { error: this.failure } : {}) }
     const fresh = capture.recent.filter(item => this.now() - item.observedAt < 3 * sampleMs)
     return { active: true, source: capture.source, authorizedVideo: isPlayer(capture.source), route: capture.grant.route,
@@ -276,6 +330,7 @@ async function readInput(req: IncomingMessage, limit = 12_000): Promise<unknown>
 
 export function registerVision(ctx: Context, options: {
   mainId: string
+  voice?: Pick<VoiceService, 'video' | 'canObserve'>
   active: () => boolean
   available?: (agent: Agent) => boolean
   assertActive?: (agent?: Agent, signal?: AbortSignal) => void
@@ -300,6 +355,10 @@ export function registerVision(ctx: Context, options: {
     registration = randomUUID()
     publishWatching()
   })
+  const unbindModels = ctx.on('llm/models-updated', provider => {
+    if (provider === live.snapshot().route?.provider) live.stop(undefined, changed)
+    publishWatching()
+  })
   const unbindSelection = ctx.on('session/event', (session, event) => {
     if (session.id === options.mainId && event.type === 'model/selection') publishWatching()
   })
@@ -308,6 +367,7 @@ export function registerVision(ctx: Context, options: {
   const toolOutput = { schema: {}, render: (_input: unknown, value: unknown) => [
     { type: 'text' as const, text: JSON.stringify(value) },
   ] }
+  const visibleScene = () => live.snapshot(scene => options.voice?.canObserve(scene) !== false)
   // 0.4.0-rc.1 has no register(definition, {when}) filter. Bind to the agent layer and check again on invocation.
   const bind = (agent: Agent) => {
     if (agent.id !== options.mainId) throw new Error('视觉工具只属于精神主会话。')
@@ -325,7 +385,7 @@ export function registerVision(ctx: Context, options: {
         const until = Date.now() + waitMs
         for (;;) {
           check(exec.agent, exec.signal)
-          const status = live.snapshot()
+          const status = visibleScene()
           const hasNewObservation = !!status.reading && status.reading.seq > (afterSeq ?? 0)
           if (!status.active || hasNewObservation || Date.now() >= until) return { ...status, hasNewObservation }
           await delay(Math.min(100, until - Date.now()), undefined, { signal: exec.signal })
@@ -340,6 +400,7 @@ export function registerVision(ctx: Context, options: {
       execute: async (args, exec) => {
         check(exec.agent, exec.signal)
         const { action, url } = watchInput.parse(args)
+        if (action === 'status' && url === undefined) return visibleScene()
         const result = live.watch(action, url)
         publishWatching()
         return result
@@ -386,21 +447,34 @@ export function registerVision(ctx: Context, options: {
         return reply(200, { route: resolved.route, registration, canRemember: !!options.onObservation })
       }
       if (route === '/start') {
-        const { source, allowedHost, route: expected, registration: checked, remember } = startInput.parse(input)
+        const { source, call, allowedHost, route: expected, registration: checked, remember } = startInput.parse(input)
         if (remember && !options.onObservation) throw new VisionError('当前还不能将视觉判断留作经验。')
         const { agent, route } = await resolveRoute(expected)
         if (!access.current()) return
+        const connected = call ? options.voice?.video(call, access.login) : undefined
+        if (call && !connected) throw new VisionError('通话连接不可用。')
         const token = live.start(source, {
           login: access.login,
-          current: () => checked === registration && current(agent, route), route, remember, onObservation: options.onObservation,
+          current: () => checked === registration && current(agent, route) && cloudImages(ctx, route),
+          route, remember, onObservation: options.onObservation,
           observe: request => observeScene(ctx, agent, request),
         }, allowedHost)
+        if (connected) live.bindCall(token, connected)
         return reply(201, { token, deadline: live.snapshot().deadline })
       }
       const suppliedToken = tokenInput.passthrough().parse(input).token
-      if (!live.owns(suppliedToken, access.login)) return reply(403, { error: '此连接未获该画面的授权。' })
+      if (!live.owns(suppliedToken, access.login, route === '/stop')) return reply(403, { error: '此连接未获该画面的授权。' })
       if (route === '/stop') { live.stop(tokenInput.parse(input).token); publishWatching(); return reply(200, { stopped: true }) }
-      if (route === '/poll') return reply(200, live.poll(tokenInput.parse(input).token))
+      if (route === '/switch') return reply(200, live.switchCamera(tokenInput.parse(input).token))
+      if (route === '/poll') {
+        const { token, call } = pollInput.parse(input)
+        if (call) {
+          const connected = options.voice?.video(call, access.login)
+          if (!connected) throw new VisionError('通话连接不可用。')
+          live.bindCall(token, connected)
+        }
+        return reply(200, live.poll(token))
+      }
       if (route === '/ended') {
         const { token, commandId, failed } = tokenInput.extend({ commandId: uuid, failed: z.boolean().optional() }).strict().parse(input)
         live.playbackEnded(token, commandId, failed)
@@ -408,7 +482,10 @@ export function registerVision(ctx: Context, options: {
         return reply(200, { ended: true })
       }
       if (route === '/frame') {
-        const accepted = live.frame(frameInput.parse(input))
+        const frame = frameInput.parse(input), speech = frame.speech
+        const connected = speech && options.voice?.video(speech.call, access.login, speech)
+        if (connected) live.bindCall(frame.token, connected)
+        const accepted = live.frame(frame, connected?.stage)
         publishWatching()
         return reply(200, { accepted })
       }
@@ -442,6 +519,6 @@ export function registerVision(ctx: Context, options: {
   })
   return {
     bind, snapshot: () => live.snapshot(), stop,
-    dispose: () => { disposed = true; clearInterval(presence); stop(); unbindHttp(); unbindSelection(); unbindRegistration() },
+    dispose: () => { disposed = true; clearInterval(presence); stop(); unbindHttp(); unbindSelection(); unbindRegistration(); unbindModels() },
   }
 }

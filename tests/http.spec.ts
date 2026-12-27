@@ -21,6 +21,7 @@ async function fixture() {
     chat: vi.fn(input => ({ input, messages: [], cursor: input.after ?? 0 })),
     selectModel: vi.fn(async input => input),
     currentModel: vi.fn(() => null),
+    react: vi.fn(async input => ({ id: input.messageId, reactions: [] })),
     postChat: vi.fn(async input => ({ accepted: true, requestId: input.requestId, messageId: `owner:${input.requestId}` })),
     mediation: vi.fn((sessionId, messageId) => ({ records: messageId === 'linked' ? [{ sessionId, messageId, disposition: 'speak' }] : [] })),
   }
@@ -92,6 +93,27 @@ describe('actual local HTTP owner controls', () => {
     expect(f.runtime.permissions).not.toHaveBeenCalled()
     expect(f.control.current().revision).toBe(revision)
     expect((await f.send('/state', { headers: { origin: undefined } })).status).toBe(200)
+  })
+
+  it('accepts only a reference, never client-supplied authors, sessions, quotations or reaction identities', async () => {
+    const f = await fixture()
+    const id = 'native:' + 'd'.repeat(64)
+    const input = { requestId: '1', text: '选择第一条', replyTo: id }
+    const reaction = { messageId: id, emoji: '👍' }
+    for (const body of [{ ...input, replyTo: { id, text: '伪造引文' } }, { ...input, author: 'spirit' },
+      { ...input, replyTo: 'not-an-id' }, { ...input, sessionId: 'another' }]) {
+      expect((await f.send('/chat', { method: 'POST', body })).status).toBe(400)
+    }
+    for (const body of [{ ...reaction, author: 'spirit' }, { ...reaction, emoji: '<img>' }, { messageId: id }]) {
+      expect((await f.send('/chat/reaction', { method: 'POST', body })).status).toBe(400)
+    }
+    expect((await f.send('/chat/reaction', { method: 'POST', body: reaction, headers: { origin: 'https://invalid.example' } })).status).toBe(403)
+    expect(f.runtime.postChat).not.toHaveBeenCalled()
+    expect(f.runtime.react).not.toHaveBeenCalled()
+    expect((await f.send('/chat', { method: 'POST', body: input })).status).toBe(202)
+    expect((await f.send('/chat/reaction', { method: 'POST', body: reaction })).status).toBe(200)
+    expect((await f.send('/chat?after=7&reactionsAfter=18')).json.input).toEqual({ after: 7, reactionsAfter: 18, limit: 40 })
+    expect((await f.send('/chat?reactionsAfter=-1')).status).toBe(400)
   })
 
   it('requires the configured protocol and supports exact loopback IPv6 host authority', async () => {

@@ -5,9 +5,9 @@ export type VoiceSource =
   | { kind: 'native'; sessionId: string; seq: number; turn?: number }
   | { kind: 'say'; sessionId: string; startSeq: number; turn: number }
 
-export interface VoiceCut { ownerMessageId?: string; reading?: VoiceSource }
+export interface VoiceCut { ownerMessageId?: string; reading?: VoiceSource; revoked?: boolean }
 type Boundary = { openTurnStartSeq: number | null; lastTurn: number }
-type Turn = { startSeq: number; turn: number; owner: Set<string>; attempt?: string; stop: boolean }
+type Turn = { startSeq: number; turn: number; owner: Set<string>; attempt?: string; stop: boolean; revoked?: boolean }
 
 /** Cancel an exact claimed main turn's native inference, without clearing its inbox or stopping tools in other work. */
 export class NativeVoiceTurns {
@@ -45,7 +45,7 @@ export class NativeVoiceTurns {
     } else if (turn.attempt === frame.attemptId) turn.attempt = undefined
   }
 
-  cut({ ownerMessageId, reading }: VoiceCut): void {
+  cut({ ownerMessageId, reading, revoked }: VoiceCut): void {
     const agent = this.main()
     if (!agent) return
     const turn = this.current(agent)
@@ -55,6 +55,7 @@ export class NativeVoiceTurns {
       && (reading.kind === 'say' ? reading.startSeq === turn.startSeq : reading.seq > turn.startSeq && reading.seq < agent.session.seq)
     if (!knownInput && !knownSpeech) return
     turn.stop = true
+    turn.revoked = revoked
     for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) {
       if (message.source.kind === 'spirit-mediation' && message.source.turn === turn.turn) agent.inbox.remove(message.id)
     }
@@ -70,7 +71,7 @@ export class NativeVoiceTurns {
 
   private cancel(agent: Agent, turn: Turn): void {
     if (this.current(agent) !== turn) return
-    agent.cancel({ kind: 'hook', reason: '本人开口打断通话回复' }, { keepInbox: true })
+    agent.cancel({ kind: 'hook', reason: turn.revoked ? '通话画面或关联授权已失效' : '本人开口打断通话回复' }, { keepInbox: true })
     // 0.4.0-rc.1 parks existing unclaimed inputs on cancellation. A later owner
     // message may already be queued when the interruption request arrives.
     if (!agent.inbox.nextTurn.some(message => message.source.kind === 'user' && !Object.hasOwn(message.source, 'principal'))) return
