@@ -1,9 +1,10 @@
 import { Worker } from 'node:worker_threads'
 import type { ExperienceBook } from './experience.ts'
+import { usesIndex } from './motion-history.ts'
 import { projectionStamp, readSnapshot } from './projection-log.ts'
 import { execute, type Method, type Params, type Result, type Reply } from './history-queries.ts'
 
-/** A single reader per plugin keeps a WAL snapshot for one request only.
+/** Each reader holds a WAL snapshot for one request only.
  * Never wait for it with a write transaction open. Revalidate against the
  * writer before publication, including after a queued correction or rollback. */
 export class HistoryReader {
@@ -82,6 +83,7 @@ export class HistoryReader {
       if (!this.unavailable && method === 'archive') throw new Error('导出期间记录持续变化，请重试')
     }
     signal?.throwIfAborted()
+    if(path&&(method==='atlas'||(method==='motion'&&args[3]===true&&usesIndex(args[1] as string|undefined,args[4]===true))))throw new Error('历史索引暂未就绪，请稍后重试')
     return readSnapshot(db, () => ({ stamp: this.stamp(), value: execute(this.book, method, args) }))
   }
 

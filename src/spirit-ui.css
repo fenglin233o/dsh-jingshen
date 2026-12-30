@@ -115,7 +115,7 @@
   border-radius: 2px;
   content: "";
 }
-.jingshen-window[data-view="manage"] { width: min(576px, calc(100% - var(--anchor) - 60px)); }
+.jingshen-window[data-view="manage"] { width: min(844px, calc(100% - var(--anchor) - 60px)); height: min(780px, calc(100% - 132px)); }
 .jingshen-dock[data-active-call] .jingshen-launcher { visibility: hidden; pointer-events: none; }
 .jingshen-window[data-phone] {
   top: 50%;

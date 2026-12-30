@@ -14,6 +14,11 @@ export function speechLanguage(text: string): SpeechLanguage {
 }
 export interface VoiceMessage { id: string; text: string; tone?: VoiceTone }
 export interface VoiceDelivery extends VoiceMessage { sequence: number }
+// A browser report is never evidence of a valid grant or attachment. Only the
+// matching host request can advance a receipt beyond the upload stage.
+export const pictureReports = ['off', 'starting', 'stalled', 'changed', 'stale', 'encode', 'upload', 'timeout', 'rejected', 'sent'] as const
+export type PictureReport = typeof pictureReports[number]
+export type PictureStage = PictureReport | 'unpaired' | 'invalid' | 'paired' | 'skipped' | 'dispatched' | 'failed'
 export interface VoiceAvailability {
   input: { name: string; provider: string; model: string; kind: 'native-audio' | 'deepseek-asr' | 'gpt-transcribe'; location: 'cloud' } | null
   inputError?: string
@@ -26,4 +31,5 @@ export type VoiceEvent =
   | { type: 'ready' | 'heartbeat' }
   | { type: 'closed'; reason: string }
   | { type: 'withdrawn'; id: string }
-  | { type: 'speech'; message: VoiceDelivery }
+  | { type: 'picture'; request: string; stage: PictureStage; seq?: number }
+  | { type: 'speech'; message: VoiceDelivery; request?: string }

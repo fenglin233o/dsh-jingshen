@@ -13,11 +13,11 @@ export function isOwner(peer?: PeerScope): peer is PeerScope {
 /** Additional browser checks, after Connection has admitted Host and Origin.
  * The advertised URL can identify the browser's HTTPS scheme behind a proxy.
  * It never adds an authority to Connection's trusted set. */
-export function sameOrigin(headers: IncomingMessage['headers'], protocol: string, advertised?: string): boolean {
+export function sameOrigin(headers: IncomingMessage['headers'], protocol: string, advertised?: string, verifiedMedia = false): boolean {
   const { host, origin } = headers
   const site = headers['sec-fetch-site']
   if (!host || /[\s\\/@?#,%]/u.test(host) || host.endsWith(':') ||
-    (site !== undefined && site !== 'same-origin') || headers['x-personal-spirit'] !== '1') return false
+    (site !== undefined && site !== 'same-origin') || (!verifiedMedia && headers['x-personal-spirit'] !== '1')) return false
   try {
     if (protocol !== 'http:' && protocol !== 'https:') return false
     const listener = new URL(protocol + '//' + host)
@@ -47,11 +47,12 @@ function refuse(res: ServerResponse, status: number) {
 /** All API prefixes, including the more specific camera route, share one boundary.
  * Long requests must keep the same live login. Recheck through the official
  * registry, never decode a Cookie or rely on forwarded transport headers. */
-export function ownerRoute(ctx: Context, path: string, handle: Handler) {
+export function ownerRoute(ctx: Context, path: string, handle: Handler,
+  mediaTicket?: (req: IncomingMessage, login: AbortSignal) => boolean) {
   return ctx.webServer.register({ kind: 'prefix', path, auth: 'required', handler: async (req, res, peer) => {
     if (!isOwner(peer)) return refuse(res, 403)
     const web = ctx.get('webApp') as { getAdvertisedUrl(): string } | undefined
-    if (!sameOrigin(req.headers, ctx.webServer.protocol, web?.getAdvertisedUrl())) return refuse(res, 403)
+    if (!sameOrigin(req.headers, ctx.webServer.protocol, web?.getAdvertisedUrl(), mediaTicket?.(req, peer.signal))) return refuse(res, 403)
     const cancelled = new AbortController()
     const revoke = () => {
       cancelled.abort()

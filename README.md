@@ -1,14 +1,16 @@
 # 精神 · dsh-jingshen
 
-> **[精神 0.5.4](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.4)** 从 0.5.2 直接升级。本版默认允许主会话交接已完成的工作段、按需回查原件。显式配置 `experimentalWorkContext: false` 并重启可停用。[运行边界及恢复](docs/CONTINUOUS-ACTIVITY.md) · [实测范围](docs/ACCEPTANCE-0.5.4.md)
+> **[精神 0.5.5](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.5)**　从「小肥鱼 → 管理精神」进入三维历史。选中一份记录，沿实际引用查看它怎样被使用、修订或撤回，再点「查看依据」打开原件。[更新说明](marketplace/release-notes.md) · [实测范围](docs/ACCEPTANCE-0.5.5.md) · [从 0.5.4 升级](docs/EVOLUTION.md)
 
 **精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。
 
-**精神 0.5.4** 精确适配 [Harness 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1)，宿主为预发布版。使用 Node.js 24.22.3 及以上的 24.x，或 26.13.1 及以上。[0.5.1](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 搭配 0.3.0-rc.5。各版本分别安装，升级前先备份并在副本上演练。
+**精神 0.5.5** 精确适配 [Harness 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1)，宿主为预发布版。使用 Node.js 24.22.3 及以上的 24.x，或 26.13.1 及以上。[0.5.1](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 搭配 0.3.0-rc.5。各版本分别安装，升级前先备份并在副本上演练。
 
-**建议暂勿部署到公网。** 2026-12-26 UTC 发布 0.5.2 时核对的 Harness 0.4.0-rc.1 宿主安装环境有 26 项依赖安全告警，其中 11 项高危、15 项中危。旧宿主 0.3.0-rc.5 的对照环境也有 21 项告警。建议先在本机或受控网络使用，关注上游修复。 [实测范围与限制](docs/ACCEPTANCE-0.5.2.md)
+**建议暂勿部署到公网。** 2026-12-30 UTC，在独立目录安装上述宿主后，`npm audit --omit=dev` 对本次解析的依赖报告 21 项告警，其中 6 项高危、15 项中危，包含受影响的依赖链。请在本机或受控网络使用，复查自己的安装环境并关注上游修复。[检查方法与限制](docs/ACCEPTANCE-0.5.5.md)
 
-在小肥鱼里点电话和视频图标，选择「共享屏幕」或「摄像头」。开麦并授权画面后，精神可以结合发言当时的图片回应，仍通过原有主会话使用工具、引用消息、决定何时开口，并用 Breeze 朗读。手机上可以翻转镜头、只关闭画面或挂断。浏览器和所选模型须支持相应能力。[操作与数据去向](docs/MEDIA.md)
+**持续工作。** 主会话能按真实工具回执复核进度，补查遗漏。默认每个持续目标最多 48 个模型步骤、60 分钟，等待和暂停计入时间，可能产生额外服务费用。可暂停、恢复或停止。在现有配置中设置 `continuationSteps: 0` 并重启可关闭自动接续。已有工作段交接仍由 `experimentalWorkContext` 控制。[目标与限制](docs/GOALS-0.5.5.md) · [工作交接](docs/CONTINUOUS-ACTIVITY.md)
+
+**文件和通话。** 主会话交付的工作区文件可以从原消息打开，支持的音视频可就地播放。开麦后浏览器自动适应环境声音。共享摄像头或屏幕后，可在语音选项里逐句核对画面配对和主会话接收状态。[通话排查](docs/CALLS-0.5.5.md) · [操作与数据去向](docs/MEDIA.md)
 
 主会话依据实际工具调用和返回结果组织回答，保留行动记录和公开表达的对应关系。双方都能回复指定消息和使用表情回应。压缩后保留最近的行动和消息索引，可回查原文。[行动和消息交往](docs/ARCHITECTURE-0.5.4.md) · [更新说明](marketplace/release-notes.md)
 
@@ -32,7 +34,7 @@
 
 ## 安装与启动
 
-下载 [0.5.4 标签源码归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.4.tar.gz) 或检出 `v0.5.4`。源码包含与版本匹配的运行入口、界面和 Wasm。GitHub Release 只提供源码归档。本次未发布 npm。请在 Harness 中配置可用的非 Claude 模型，仓库不含模型密钥。已有实例先阅读[升级与完整恢复](docs/EVOLUTION.md)。
+下载 [0.5.5 标签源码归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.5.tar.gz) 或检出 `v0.5.5`。源码包含与版本匹配的运行入口、界面和 Wasm。GitHub Release 只提供源码归档。本次未发布 npm。请在 Harness 中配置可用的非 Claude 模型，仓库不含模型密钥。已有实例先阅读[升级与完整恢复](docs/EVOLUTION.md)。
 
 ```sh
 # 以下仅用于独立新环境
@@ -49,7 +51,7 @@ dsh --profile jingshen --from-default-profile web --dump-config
 
 ### 使用独立源码目录
 
-把 0.5.4 源码归档解压到与 test-host、test-home、test-state 平级的独立目录。在同一终端进入解压后的源码目录，构建并安装到自己的 profile。
+把 0.5.5 源码归档解压到与 test-host、test-home、test-state 平级的独立目录。在同一终端进入解压后的源码目录，构建并安装到自己的 profile。
 
 ```sh
 npm ci
@@ -75,8 +77,8 @@ node scripts/run.mjs --state-dir "$JINGSHEN_STATE_DIR" -- dsh --profile jingshen
 
 ```sh
 npm pack --ignore-scripts
-npm run check:licenses -- --archive ./dsh-jingshen-0.5.4.tgz
-dsh plugin --profile jingshen add "$PWD/dsh-jingshen-0.5.4.tgz"
+npm run check:licenses -- --archive ./dsh-jingshen-0.5.5.tgz
+dsh plugin --profile jingshen add "$PWD/dsh-jingshen-0.5.5.tgz"
 dsh --profile jingshen --no-open
 ```
 
@@ -84,13 +86,15 @@ dsh --profile jingshen --no-open
 
 ### 从已有实例升级
 
-从 0.5.2 升级继续使用同一版官方宿主。先停机保留原包、插件目录、个人改造、启动配置、完整 `DSH_HOME` 和外部 `stateDir`。在隔离副本上按[升级及回退步骤](docs/EVOLUTION.md)试装，核对主会话标识、旧消息、引用与授权。恢复原版时先另存所有新写入，再整套换回旧副本。切勿让旧程序直接写升级后的数据。更早的版本请先读该文档的分段说明。
+从 0.5.4 升级继续使用同一版官方宿主。先停机保留原包、插件目录、个人改造、启动配置、完整 `DSH_HOME` 和外部 `stateDir`。在隔离副本上按[升级及回退步骤](docs/EVOLUTION.md)试装，核对主会话标识、旧消息、引用与授权。恢复原版时先另存所有新写入，再整套换回旧副本。切勿让旧程序直接写升级后的数据。更早的版本请先读该文档的分段说明。
 
 ## 使用
 
-精神 0.5.4 不支持 Claude。若模型设置中显示“精神不支持 Claude 模型”，请更换模型。插件只能根据可见的模型标识判断，无法识别所有经别名或网关隐藏的实际后端。请同时核实代理、子代理和外部代码工具的实际接收方。
+精神 0.5.5 不支持 Claude。若模型设置中显示“精神不支持 Claude 模型”，请更换模型。插件只能根据可见的模型标识判断，无法识别所有经别名或网关隐藏的实际后端。请同时核实代理、子代理和外部代码工具的实际接收方。
 
-点击画幅上的小肥鱼，从右上角选择主会话模型，再在底部输入框发送消息。缩小窗口后，工作可以继续，新到达的发言计入未读。右上角的管理按钮打开事务、权限、暂停、恢复和记录。点右上角电话进入通话，小肥鱼在中央放大。摄像头与屏幕共享从通话里的视觉按钮开启。仅在模型支持图像且你授权时才会向当前模型服务发送采样帧。宿主可保留图像附件，外部服务可能收费。开麦后会显示“等你开口”，检测到持续人声才显示“正在聆听”。说完稍停，可以看到“刚听到”的转写；环境嘈杂时，可以在语音选项调高开口阈值。
+点击画幅上的小肥鱼，在右上角选主会话模型。点「管理精神」可以查看当前活动、会话、事情与意向、记忆和自身改动。拖动旋转，双指平移或捏合缩放。点印迹靠近，点「查看依据」读原件。透视下相邻印面可能遮挡，转动视角或用「历史」检索。点「全景」返回整体。没有 WebGL 2 时可继续通过列表和检索查阅。
+
+点电话进入通话。摄像头与屏幕共享从通话里的视觉按钮开启。仅在模型支持图像且你授权时才会发送采样帧。宿主可保留图像附件，外部服务可能收费。开麦后说话，稍停即可查看转写和本句画面状态。
 
 **接着某一条聊。** 在手机上按住具体气泡，或在电脑上右键点选气泡，在操作菜单选择「回复」。键盘可聚焦消息后用 Shift+F10。输入框上方显示可取消的引用，发送后点引用卡可以返回原消息。精神也可以主动选择要回复的消息，分别回应多条问题，或者直接发言。双方都能对一条消息作表情回应或撤回自己的回应。原消息不可达时会提示。
 
@@ -177,4 +181,4 @@ npm run check:licenses
 npm pack --ignore-scripts
 ```
 
-本版的验证范围见[0.5.4 验收](docs/ACCEPTANCE-0.5.4.md)。此前的验证见[0.5.2 对照](docs/ACCEPTANCE-0.5.2.md)和[0.5.1 实现与验证](docs/IMPLEMENTATION.md)。分发前须核对[仓库许可](LICENSE)和[版权通知](NOTICE)。
+本版的验证范围见[0.5.5 验收](docs/ACCEPTANCE-0.5.5.md)。此前的验证见[0.5.4 验收](docs/ACCEPTANCE-0.5.4.md)、[0.5.2 对照](docs/ACCEPTANCE-0.5.2.md)和[0.5.1 实现与验证](docs/IMPLEMENTATION.md)。分发前须核对[仓库许可](LICENSE)和[版权通知](NOTICE)。

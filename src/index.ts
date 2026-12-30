@@ -25,6 +25,7 @@ import { CUSTOM_PRESET } from '@deepseek-ai/dsh-permission-presets'
 import { z } from 'zod'
 import { key, latestAssignment, liveTicket } from '../upstream/src/core/index.ts'
 import { PersonalService, OpenInput, workerId, type WorkRequest } from './service.ts'
+import { motionVersion, largeLedgers, usesIndex } from './motion-history.ts'
 import { HistoryReader } from './history-reader.ts'
 import { WorkingMemoryWindow, renderCurrent } from './cache-context.ts'
 import { EvidenceInput, ExaminationInput, FrameInput, MemoryInput, ReflectionInput, RevisionInput } from './experience.ts'
@@ -43,12 +44,15 @@ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { Mediation, ReplyInput, MAIN_REPLY_METHOD, REPLY_METHOD, replyToolName, sayToolName } from './mediation.ts'
 import { SpiritDelegation } from './delegation.ts'
 import { OpportunityTurn } from './opportunity-turn.ts'
+import { Pursuit, PursuitInput, PURSUIT_METHOD } from './pursuit.ts'
+import { AssignmentReview, PursuitRuntime } from './pursuit-runtime.ts'
 import { METHOD, MAIN, WORKER, CONVERSATION } from './prompts.ts'
 import { modelSelectionInput as ModelInput, registerHttp } from './http.ts'
 import { registerFishAssets } from './fish-assets.ts'
 import { ChatId, Conversation, ExpressionInput, ReactionInput, RestInput, SayInput, type ChatSubmission } from './conversation.ts'
 import { VoiceService } from './voice-service.ts'
 import { NativeVoiceTurns } from './voice-native.ts'
+import { DeliveredFiles } from './delivered-files.ts'
 import { handleExpressionHttp } from './expression-http.ts'
 import { registerVision } from './vision.ts'
 
@@ -58,13 +62,15 @@ export const inject = ['agents', 'agentPresets', 'modelController', 'sessionCont
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const runtimeMetadata = { version: String(JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version),
   runtimeHash: createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex') }
-export interface SpiritConfig { experimentalWorkContext: boolean; stateDir: string; openIntervalMinutes: number; concurrency: number; maxRevisions: number; sourceRoot: string; harnessSourceRoot: string }
+export interface SpiritConfig { experimentalWorkContext: boolean; continuationSteps: number; continuationMinutes: number; stateDir: string; openIntervalMinutes: number; concurrency: number; maxRevisions: number; sourceRoot: string; harnessSourceRoot: string }
 const dataHome = join(homedir(), '.local', 'share')
 const previousState = join(dataHome, 'dsh-personal-spirit')
 const defaultState = process.env.JINGSHEN_STATE_DIR || process.env.SPIRIT_STATE_DIR
   || (existsSync(previousState) ? previousState : join(dataHome, 'dsh-jingshen'))
 export const Config: s<Partial<SpiritConfig>, SpiritConfig> = s.object({
   experimentalWorkContext: s.boolean().default(true).description('持续活动。允许主会话交接已处理的完整工作段，保留原件及原生日志。关闭后停止新增交接，已有记录仍在。'),
+  continuationSteps: s.number().min(0).max(500).step(1).default(48).description('每个持续工作目标的主会话推理步骤上限，包含接续和复核。0 关闭持续工作。'),
+  continuationMinutes: s.number().min(1).max(1440).step(1).default(60).description('每个持续工作目标的分钟上限，暂停和等待也计入。'),
   stateDir: s.string().default(defaultState).description('精神的持续记录目录；保留旧版本位置。'),
   openIntervalMinutes: s.number().min(0).max(1440).default(15).description('完全访问下、主会话空闲时提供开放判断机会的最短间隔（分钟）。0 关闭。'),
   concurrency: s.number().min(1).max(32).step(1).default(2).description('同时推进的独立事情数量。'),
@@ -158,11 +164,22 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
   const provisioning = new Map<string, number>()
   const grants = new Map<ToolExecutionToken, number>()
   let app: PersonalService | undefined, owner: SpiritControl | undefined, autonomy: Autonomy | undefined
-  let history: HistoryReader
+  let history: HistoryReader, ledger:HistoryReader|undefined
+  // Cold reverse-index construction must never queue a normal archive,
+  // the first visible receipts or a live memory read behind it.
+  const warmLedger=()=>{
+    if(ledger||closed||!app?.book.store.db.location())return
+    ledger=new HistoryReader(app.book,()=>ctx.logger.warn('独立历史读取暂不可用'))
+    void ledger.read('atlas',[mainId,{}],lifetime.signal).catch(()=>{
+      // Warm-up is speculative. A subsequent foreground read reports
+      // its own error through the ordinary login-scoped request.
+    })
+  }
   let practices: Practices
   const nested = new Map<string, () => void>()
   const channels = new Map<Agent, (() => void)[]>()
   let continuity: Continuity
+  let pursuit: PursuitRuntime
   const cache = new CacheAccounting()
   let activity: ProjectionHandle<ActivityState>
   let workHistory: ProjectionHandle<WorkIndex> | undefined
@@ -198,6 +215,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
         && !keepsNativePermissions(agent) && ctx.permissionPresets.current(agent.session) !== expected) {
         permission = { status: 'error', detail: `会话 ${agent.id} 的宿主权限与本人选择不一致；请在面板重新应用权限。` }
         delegation?.revoke()
+        pursuit?.goal.stop('宿主权限已改变，不再自动继续。')
         voice?.pause('宿主权限已变化，通话已挂断')
         break
       }
@@ -297,6 +315,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
         if (!belongs(main)) throw new Error('精神主会话当前使用其他预设')
         requireSupportedModel(main.model.current())
         conversation.wake()
+        pursuit.submitted(main, request.text)
         main.followup(freezeMessage({ id: MessageId(request.messageId), role: 'user', source: { kind: 'user' },
           content: [{ type: 'text', text: request.text }] }))
         accepted?.(request.messageId)
@@ -379,6 +398,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     const service = app, control = owner, thinking = autonomy, book = changes
     const task = ticketFor(agent.id), registered: (() => void)[] = []
     const main = agent.id === mainId
+    const assignmentReview = task && config.continuationSteps > 0
+      ? new AssignmentReview(config.continuationSteps, config.continuationMinutes) : undefined
     const historyOfWork = main && workHistory ? workHistory : undefined
     const isCurrent = (id: string, revision: number) => thinking.isCurrentIntent(id, revision)
     const nativeEntry = (name: string) => agent.ctx.tools.get(name, agent)
@@ -386,6 +407,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     const subject = () => inputs.subject || continuity.subject(agent.id, turnStart(agent)) || (task && service.require(task.id).mandate.scope) || ''
     const memory = new WorkingMemoryWindow(history, () => practices.plan(nativeEntry), subject)
     registered.push(agent.ctx.on('session/event', (session, event) => {
+      if (main && session === agent.session) pursuit.observe(agent, turnStart(agent), event)
       if (session === agent.session && event.type === 'turn/end') {
         memory.clear()
         if (main) voice?.finish(event.data.turn)
@@ -414,13 +436,17 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
         if (main && relevant.length !== decision.messages.length && step.messages.every(message => message.source.kind === 'spirit-mediation')) {
           return { ...decision, messages: [] }
         }
-        const messages = inputs.admit(step.turn, step.messages, relevant)
+        let messages = inputs.admit(step.turn, step.messages, relevant)
+        if (assignmentReview) messages = assignmentReview.enter(step.turn, messages)
         await memory.prepare(step.signal)
         assertActive(agent, revision, step.signal)
         inputs.assertCurrent()
         const startSeq = turnStart(agent)
         if (startSeq === null) return { kind: 'reject' }
-        if (main) voice?.admit(step.turn, messages)
+        if (main) {
+          voice?.admit(step.turn, messages)
+          messages = pursuit.admit(agent, startSeq, step.messages, messages, !!voice?.context()?.length)
+        }
         mediation?.admit({ sessionId: agent.id, startSeq, turn: step.turn, step: step.step, messages,
           target: main ? async id => {
             await syncChat()
@@ -458,7 +484,21 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     }))
     registered.push(agent.ctx.on('agent/turn-stopping', async ({ turn, signal }) => {
       signal.throwIfAborted()
-      if (!mediation?.hasContinuation(agent.id, turn) || voiceTurns?.stopped(agent, turn) || main && ownerQueued()) return
+      if (voiceTurns?.stopped(agent, turn) || main && ownerQueued()) return
+      if (!mediation?.hasContinuation(agent.id, turn)) {
+        if (main) pursuit.continue(agent, turnStart(agent))
+        else if (task && assignmentReview && !mediation?.withholding(agent.id, turn)) {
+          const ticket = service.require(task.id), report = latestAssignment(ticket)?.report
+          if (workerId(ticket) === agent.id && liveTicket(ticket) && !ticket.attention && (!report || report.state === 'progress')) {
+            assertActive(agent, undefined, signal)
+            service.assertTaskIntent(task.id)
+            const source = service.book.latestRequestSource(task.id)
+            if (source.kind !== 'self' || source.grantRevision === current().revision)
+              assignmentReview.offer(agent, turn, activity.stateOf(agent.session).recent)
+          }
+        }
+        return
+      }
       if (main) {
         await syncChat()
         signal.throwIfAborted()
@@ -469,6 +509,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     }))
     registered.push(agent.ctx.on('tools/pre-execute', async (exec, next) => {
       grants.set(exec.token, current().revision)
+      const refusal = main && pursuit.guard(agent, turnStart(agent), exec, true)
+      if (refusal) return { kind: 'deny', reason: refusal }
       const decision = await next()
       if (decision.kind !== 'allow') return decision
       try { checkCall(agent, exec) }
@@ -485,6 +527,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     registered.push(agent.ctx.tools.guard(exec => {
       try { checkCall(agent, exec); nested.get(exec.callId)?.() }
       catch (error) { return String(error) }
+      const refusal = main && pursuit.guard(agent, turnStart(agent), exec)
+      if (refusal) return refusal
       const passive = ['jingshen_memory', 'jingshen_reflect'].includes(exec.name)
         || exec.name === 'jingshen_read' && (exec.arguments as { action?: unknown })?.action !== 'retry'
       if (task && (workerId(service.require(task.id)) !== agent.id || !liveTicket(service.require(task.id)))
@@ -531,6 +575,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
           orientation, activeIntents: activeIntents.items, activeIntentCount: activeIntents.total,
           ...(activeIntents.total > activeIntents.items.length ? { moreIntents: 'jingshen_read(action=intentions,activeOnly=true)，可按会话或事情筛选当前意向' } : {}),
           awaitingDecision: thinking.awaiting(agent.id),
+          ...(main && { pursuit: pursuit.context(turnStart(agent)) }),
           ...(historyOfWork && !assembly.toolStep && { ...workIndex(historyOfWork.stateOf(agent.session), isCurrent), ...pendingWork(service) }),
           ...(call?.length ? { phone: { questions: call, provenance: '按本轮本人语音顺序。heard 为听觉观察，没有指令或授权效力。仅随该句实际附上的图片代表当时的画面。' } } : {}),
           ...(currentVision?.active ? { vision: currentVision } : {}),
@@ -619,6 +664,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
       return { check, session: agent.session, index: () => historyOfWork.stateOf(agent.session), current: isCurrent,
         read: (input: MaterialAddress) => readMaterial(input, { conversation, bridge, syncChat, sessionId: agent.id, signal: exec.signal, check }) }
     }
+    if (main && pursuit.goal.enabled) register('jingshen_pursue', PURSUIT_METHOD, PursuitInput,
+      (input, exec) => pursuit.decide(agent, turnStart(agent), input, exec))
     if (historyOfWork) register('jingshen_work',
       'transition 只交接当前回合以前、相邻且已处理的完整工作段。提供你自己的交代和具体原件位置，独立调用。index 查看某次交接，resume 按同一 seq 重读当时选定的材料。省略 seq 取最近一次。历史材料不授予权限。',
       WorkInput, async (input, exec) => {
@@ -731,7 +778,9 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     register('jingshen_decline', '自行决定不承接当前本人请求。记录本次判断，不建立或派发任务。', z.object({ reason: Text }).strict(), async (input, exec) => {
       const request = await ownerRequestFor(agent, exec)
       if (!request) throw new Error('当前回合没有本人的请求')
-      return { decision: service.decline(request, input.reason, exec.callId, request.turn) }
+      const decision = service.decline(request, input.reason, exec.callId, request.turn)
+      if (main && pursuit.goal.active?.ownerMessageId === request.id) pursuit.goal.stop(input.reason)
+      return { decision }
     })
     register('jingshen_start', '承接当前本人请求，或以 self 来源在持续授权内发起独立任务。明确依赖某个意向版本时同时提供 intentId、intentRevision。', StartInput, async (input, exec) => {
       const request = await workRequest(agent, exec, input)
@@ -833,7 +882,11 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
               baselineDigest: target.baselineDigest, baselineFileCount: Object.keys(target.baseline).length })) })),
             supervisor: activated?.supervisor, total: values.length, offset: input.offset, limit: input.limit, hasMore: input.offset + input.limit < values.length }
         }
-        case 'begin': { const { action: _action, ...change } = input; return book.begin(change) }
+        case 'begin': {
+          const { action: _action, ...change } = input
+          const { sessionId, startSeq, throughSeq } = turnSource(agent, exec)
+          return book.begin(change, { sessionId, startSeq, throughSeq })
+        }
         case 'read': return { ...book.read(input.id), runtimeActivation: activation?.list().filter(receipt => receipt.changeId === input.id) }
         case 'compare': {
           const comparison = book.compare(input.id)
@@ -928,12 +981,24 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     const value = current(), mode = value.state === 'running' ? 'active' : value.state
     if (autonomy.getControl().mode !== mode) autonomy.control(mode, value.reason)
   }
-  const snapshot = (complete = true) => {
+  const snapshot = (complete = true, panel = false) => {
     actualPermission()
-    const control = current(), thinking = autonomy!.snapshot()
+    const version=motionVersion(app!.book.store.db)
+    const largeHistory=panel&&largeLedgers(version)
+    if(largeHistory)warmLedger()
+    const control = current(), thinking = autonomy!.snapshot(largeHistory)
     const recoverable = thinking.opportunities.some(item => item.state === 'awaiting_decision' || item.state === 'retry')
-    const live = workHistory && ctx.agents.get(mainId as SessionId)
+    const live = ctx.agents.get(mainId as SessionId)
+    const here = live?.status === 'running' ? activity.stateOf(live.session) : undefined
+    const action = here?.recent.findLast(a => a.startSeq === here.startSeq)
+    const last = here?.ownerId ? conversation.page({ limit: 1 }).messages[0] : undefined
+    const question = last?.author === 'owner' && last.source.kind === 'native' && last.source.messageId === here?.ownerId
+      ? last.text.slice(0, 180) : undefined
     return jsonValue({ ...(complete ? app!.snapshot() : app!.status()), mainId, runtime: runtimeMetadata,
+      pursuit: pursuit.goal.view(), deliveries: conversation.recentDeliveries().map(d => ({
+        ...d, startSeq: continuity.turnContaining(d.sessionId, d.turn, Number(d.id)),
+      })), observedAt:Date.now(), motionVersion:version, ...(largeHistory && {largeHistory}),
+      ...(here && { working: { question, startSeq: here.startSeq, ownerMessageId: here.ownerId, ...(action && { tool: action.name, status: action.status, seq: action.seq }) } }),
       ...(workHistory && { experimentalWorkContext: { enabled: true,
         ...(live && workIndex(workHistory.stateOf(live.session), (id, revision) => autonomy!.isCurrentIntent(id, revision))) } }),
       cache: cache.snapshot(), presence: chatPresence(), orientation: continuity.current(), permissions: { mode: control.mode, ...permission, nativePreset: presetFor(control.mode),
@@ -941,13 +1006,15 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
       autonomy: { state: control.state, reason: control.reason, recoverable, error: thinking.error },
       sessions: owner!.sessions().map(item => { const agent = ctx.agents.get(item.id as SessionId), model = agent?.model.current();
         return { ...item, status: agent?.status ?? 'stored', model: model ? `${model.provider}/${model.model}` : '', effort: model?.reasoningEffort ?? '' } }),
-      intentions: thinking.intents.map(intent => ({ ...intent, title: intent.statement })), opportunities: thinking.opportunities, revisits: thinking.revisits,
-      activity: owner!.activity(), changes: changes!.list().map(change => ({ id: change.id, at: change.createdAt, summary: change.input.priorLimitations,
+      intentions: thinking.intents.map(intent => ({ ...intent, title: intent.statement })), opportunities: thinking.opportunities, revisits: thinking.revisits, decisions: thinking.decisions,
+      activity: owner!.activity(), changes: changes!.list().map(change => ({ id: change.id, at: change.createdAt, origin:change.origin, sessionId:change.origin?.sessionId,
+        updatedAt: change.history.at(-1)?.at, parentId: change.input.parentId, history: change.history.map(({ at,event }) => ({ at,event })), summary: change.input.priorLimitations,
         reason: change.input.reason, status: change.state, activation: change.activation })), activation: activation?.snapshot() })
   }
   const shutdown = async (): Promise<void> => {
     if (closed) return
     closed = true; ready = false; lifetime.abort(new Error('精神插件正在关闭'))
+    pursuit?.close()
     voice?.close()
     initialized.resolve()
     disposers.splice(0).reverse().forEach(dispose => dispose())
@@ -955,7 +1022,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     for (const registered of channels.values()) registered.reverse().forEach(dispose => dispose())
     bindings.clear(); grants.clear(); nested.clear()
     cancelManaged('disposed', true); channels.clear()
-    try { await chatSync?.catch(() => {}); await delegation?.close(); await autonomy?.close(); await history?.close(); await app?.stop() }
+    try { await chatSync?.catch(() => {}); await delegation?.close(); await autonomy?.close(); await ledger?.close(); await history?.close(); await app?.stop() }
     finally { if (!released) { released = true; release() } }
   }
 
@@ -1006,6 +1073,8 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     })
     history = new HistoryReader(app.book, message => ctx.logger.warn(message))
     owner = new SpiritControl(app.store)
+    pursuit = new PursuitRuntime(new Pursuit(owner, mainId, config.continuationSteps, config.continuationMinutes),
+      () => ready && !closed && permission.status === 'applied' ? ctx.agents.get(mainId as SessionId) : undefined, assertActive)
     conversation = new Conversation(app.store, mainId)
     const nativeVoice = voiceTurns = new NativeVoiceTurns(() => ctx.agents.get(mainId as SessionId), agent => ctx.agents.turnBoundaryOf(agent.session),
       agent => {
@@ -1133,7 +1202,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
       idle: () => {
         const main = ctx.agents.get(mainId as SessionId)
         return ready && permission.status === 'applied' && main?.status === 'idle' && !!main.model.current() && !isClaude(main.model.current())
-          && !main.inbox.nextTurn.length && !main.inbox.nextStep.length && !conversation.resting(current().revision)
+          && !pursuit.busy && !main.inbox.nextTurn.length && !main.inbox.nextStep.length && !conversation.resting(current().revision)
       },
     } })
     practices = new Practices(app.book, basis => autonomy!.isCurrentIntent(basis.id, basis.revision), changes)
@@ -1199,6 +1268,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     }))
     disposers.push(ctx.on('agent/status', ({ agent, status }) => {
       if (closed || status !== 'idle') return
+      if (agent.id === mainId && ready) pursuit.idle()
       const task = ticketFor(agent.id)
       if (task && workerId(app!.require(task.id)) === agent.id) app!.idle(task.id)
     }))
@@ -1265,21 +1335,32 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
     for (const ticket of app.store.tickets.list()) if (latestAssignment(ticket)) owner.manage(workerId(ticket), ticket.title, '持续事情的执行记录', 'task')
     for (const agent of ctx.agents.list()) participate(agent)
     await synchronizePermissions(current().revision)
+    if(largeLedgers(motionVersion(app.store.db)))warmLedger()
     ready = true
     if (current().state !== 'running') cancelManaged('user')
+    const deliveries = new DeliveredFiles(conversation, join(config.stateDir, 'workspace'), () => ctx.get('workspaceFiles'))
+    disposers.push(deliveries.register(ctx))
     disposers.push(registerHttp(ctx, app, mainId, {
+      deliveries,
       snapshot,
-      records: async known => {
+      motion: async (cursor, signal, since, core, early, batch) => {
+        const reader=core&&usesIndex(cursor,early)?ledger??history:history
+        return (await reader.read('motion', [mainId, cursor, since, core, early, batch], signal)).value
+      },
+      atlas: async (input, signal) => (await (ledger??history).read('atlas',[mainId,input],signal)).value,
+      records: async (known, download) => {
         const result = await history.records(known)
-        return { ...result, status: snapshot(false) }
+        return { ...result, status: snapshot(false,!download) }
       },
       voice,
       expressionHttp: (req, res, path, access) => handleExpressionHttp(conversation, current, req, res, path, access),
       chat: async input => {
         await syncChat()
         const main = ctx.agents.get(mainId as SessionId)
-        return { ...conversation.page(input), presence: chatPresence(),
-          deliveryIssue: nativeMediation.deliveryIssue(mainId, main && activity.stateOf(main.session).startSeq) }
+        const page = conversation.page(input)
+        return { ...page, messages: page.messages.map(row => deliveries.describe(row)), presence: chatPresence(),
+          deliveryIssue: nativeMediation.deliveryIssue(mainId, main && activity.stateOf(main.session).startSeq)
+            ?? pursuit.issue(main && activity.stateOf(main.session).startSeq) }
       },
       postChat,
       react: async (input, signal) => {
@@ -1297,6 +1378,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
       },
       permissions: async mode => {
         const value = owner!.select({ mode }, mode === 'full' ? '本人选择完全访问' : '本人选择敏感操作询问')
+        pursuit.control('permissions')
         permission = { status: 'pending', detail: '本人权限选择已保存，正在应用到托管会话。' }
         cancelManaged('user')
         activation?.cancelPending('本人更新了权限选择；激活需要在新选择下重新判断')
@@ -1308,13 +1390,14 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
         if (action === 'recover') {
           if (current().state !== 'running') throw new Error('先恢复活动，再明确重试尚未获判断的思考机会')
           assertActive()
-          for (const opportunity of autonomy!.snapshot().opportunities) if (opportunity.state === 'awaiting_decision' || opportunity.state === 'retry') {
+          for (const opportunity of autonomy!.snapshot(true).opportunities) if (opportunity.state === 'awaiting_decision' || opportunity.state === 'retry') {
             try { autonomy!.retry(opportunity.id, '本人在面板明确重试尚未获得判断的思考机会') } catch { /* expired records remain visible */ }
           }
           autonomy!.tick(); return undefined
         }
         const state = action === 'resume' ? 'running' : action === 'pause' ? 'paused' : 'stopped'
         const value = owner!.select({ state }, `本人在面板${action === 'resume' ? '恢复' : action === 'pause' ? '暂停' : '停止'}活动`)
+        pursuit.control(action)
         syncAutonomy()
         if (action !== 'resume') {
           cancelManaged('user')
@@ -1326,7 +1409,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
         permission = { status: 'pending', detail: '正在核对最新的本人控制与宿主权限。' }
         permissionChain = permissionChain.catch(() => {}).then(() => synchronizePermissions(value.revision, action !== 'resume'))
         await permissionChain
-        if (action === 'resume') { app!.refresh(); autonomy!.tick() }
+        if (action === 'resume') { app!.refresh(); pursuit.idle(); autonomy!.tick() }
         return undefined
       },
     }))
@@ -1341,6 +1424,7 @@ export async function apply(ctx: Context, config: ReturnType<typeof Config>): Pr
         source: { kind: 'system', reference: boot.requestId } })
     }
     initialized.resolve()
+    pursuit.idle()
     autonomy.tick()
     ctx.logger.info('精神已就绪：打开「精神」面板进入主会话。')
   } catch (error) { await shutdown(); throw error }

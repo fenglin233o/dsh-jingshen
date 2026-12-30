@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { callConfigEquals, type GenerateOptions, type RequestMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { admitImage, requireVision, type Sample, type SampleTime, type VisionRoute } from './vision-model.ts'
+import type { PictureStage } from './voice-protocol.ts'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap { 'jingshen-call': true }
@@ -11,6 +12,7 @@ export interface SpeechFrame {
   source: string
   route: VisionRoute
   time: SampleTime
+  spokenAt?: number
   signal: AbortSignal
   current(): boolean
 }
@@ -57,7 +59,9 @@ export class SpeechFrames {
     return true
   }
 
-  async take(request: string, ctx: Context, signal: AbortSignal) {
+  discard(request: string) { this.waiting.get(request)?.release() }
+
+  async take(request: string, ctx: Context, signal: AbortSignal, invalid?: () => void) {
     const record = this.waiting.get(request)
     if (!record) return
     record.release()
@@ -68,7 +72,8 @@ export class SpeechFrames {
     // A rejected photograph must never be sent to the hearing service, nor disable voice-only input.
     const image = await admitImage(ctx, data).catch(() => undefined)
     signal.throwIfAborted()
-    if (!image || this.microphone.aborted || !available(frame, queueMs)) return
+    if (!image) { invalid?.(); return }
+    if (this.microphone.aborted || !available(frame, queueMs)) return
     const prior = this.previous, delta = prior && frame.time.capturedAt - prior.time.capturedAt
     const previous = prior && prior.signal === frame.signal && prior.time.seq < frame.time.seq
       && delta !== undefined && delta > 0 && delta <= comparisonMs && prior.image.attachmentId !== image.attachmentId
@@ -100,13 +105,21 @@ export interface SpokenQuestion {
   signal: AbortSignal
   frame?: CallImage
   release?: () => void
+  pictureStage?: PictureStage
+  notify?(stage: PictureStage): void
+}
+
+function pictureResult(question: SpokenQuestion, stage: 'skipped' | 'dispatched' | 'failed') {
+  if (question.pictureStage === stage || stage === 'skipped' && question.pictureStage !== 'paired') return
+  question.pictureStage = stage
+  question.notify?.(stage)
 }
 
 /** The receipt outlives the picture if the inbox is busy. Drop the last attachment reference
  * immediately on revocation or expiry, even when the native loop never claims this question. */
 export function holdImage(question: SpokenQuestion, frame: CallImage) {
   const remaining = frame.time.capturedAt + questionMs - Date.now()
-  if (remaining <= 0 || question.signal.aborted || frame.signal.aborted) return
+  if (remaining <= 0 || question.signal.aborted || frame.signal.aborted) return pictureResult(question, 'skipped')
   const revoked = AbortSignal.any([question.signal, frame.signal])
   question.frame = frame
   const release = question.release = () => {
@@ -114,6 +127,7 @@ export function holdImage(question: SpokenQuestion, frame: CallImage) {
     clearTimeout(timer)
     question.frame = undefined
     question.release = undefined
+    pictureResult(question, 'skipped')
   }
   const timer = setTimeout(release, remaining)
   timer.unref()
@@ -158,6 +172,9 @@ export async function* callStream(ctx: Context, options: GenerateOptions, questi
     matches.set(question.owner, { question, frame })
     return withImage(message, frame)
   })
+  for (const question of questions) {
+    if (!matches.has(question.owner)) pictureResult(question, 'skipped')
+  }
   if (!matches.size) { yield* next(); return }
 
   const matched = [...matches.values()]
@@ -174,14 +191,25 @@ export async function* callStream(ctx: Context, options: GenerateOptions, questi
     if (!callConfigEquals(prepared.config, options)) throw new Error('通话模型参数已经改变，请重新接通。')
     if (matched.some(({ question, frame }) => questionImage(question) !== frame)) {
       signal.throwIfAborted()
+      for (const { question } of matched) pictureResult(question, 'skipped')
       yield* next()
       return
     }
     dispatch(scene)
+    let acknowledged = false
     for await (const chunk of prepared.stream({ ...options, messages, signal, purpose: 'jingshen-call' })) {
       signal.throwIfAborted()
+      const error = chunk.type === 'finish' && chunk.reason.kind === 'error'
+      if (!acknowledged || error) {
+        for (const { question } of matched) pictureResult(question, error ? 'failed' : 'dispatched')
+        acknowledged = true
+      }
       yield chunk
     }
     signal.throwIfAborted()
+    if (!acknowledged) for (const { question } of matched) pictureResult(question, 'failed')
+  } catch (error) {
+    for (const { question } of matched) pictureResult(question, 'failed')
+    throw error
   } finally { revoke.removeEventListener('abort', interrupt) }
 }

@@ -4,7 +4,7 @@ import { MediaIcon } from './media-icons.tsx'
 import type { CallPictures } from './vision-client.tsx'
 import { encodeVoiceWav, PcmPlayer, SpeechGate } from './voice-audio.ts'
 import { createSpeechDetector, type SpeechDetector } from './speech-detector.ts'
-import { PLAY_RATE, VOICE_PATH, type VoiceAvailability, type VoiceDelivery, type VoiceEvent } from './voice-protocol.ts'
+import { PLAY_RATE, VOICE_PATH, type PictureStage, type VoiceAvailability, type VoiceDelivery, type VoiceEvent } from './voice-protocol.ts'
 
 type Phase = 'checking' | 'idle' | 'connecting' | 'calibrating' | 'ready' | 'listening' | 'muted' | 'speaking' | 'transcribing' | 'disconnected'
 type OutputPreference = 'auto' | 'input'
@@ -24,6 +24,8 @@ export interface VoiceCallState {
   heard?: string
   sound?: string
   outputLabel?: string
+  picture?: { stage: PictureStage; seq?: number }
+  playbackStatus?: string
   microphoneAvailable?: boolean
   microphoneOpening?: boolean
 }
@@ -38,12 +40,13 @@ interface LiveCall {
   recording: boolean
   framesPending: number
   lastSequence: number
+  lastInput?: string
+  lastReply?: string
   captionId?: string
   pending: VoiceDelivery[]
   utterances: Promise<unknown>
   playback?: { message: VoiceDelivery; abort: AbortController }
   microphone?: { stream: MediaStream; source: MediaStreamAudioSourceNode; node: AudioWorkletNode; sink: GainNode; detector: SpeechDetector; calibrated: boolean }
-  openingStream?: MediaStream
   micEpoch: number
 }
 
@@ -65,12 +68,11 @@ function loadOutputPreference(): OutputPreference {
   return 'auto'
 }
 
-function loadThreshold(): number {
-  try {
-    const value = window.localStorage.getItem('personal-spirit:mic-threshold-db')
-    if (value && Number.isFinite(Number(value))) return Math.max(-54, Math.min(-24, Number(value)))
-  } catch { /* Use the default when device storage is unavailable. */ }
-  return -42
+const pictureLabels: Record<PictureStage, string> = {
+  off: '未共享画面', starting: '镜头还没就绪', stalled: '未采到正在更新的画面', changed: '画面已切换或关闭',
+  stale: '采样已过期', encode: '浏览器未能读取画面', upload: '画面上传失败', timeout: '画面上传超时', rejected: '宿主未接收这帧画面',
+  sent: '等待宿主配对', unpaired: '画面已过期或授权已结束', invalid: '宿主未能读取图片',
+  paired: '宿主已配对，等待主会话', skipped: '主会话未附上这张图', dispatched: '主会话请求已附图', failed: '带图请求中断或失败',
 }
 
 function chooseOutput(preference: OutputPreference, info?: HostOutput | null): CallOutput | undefined {
@@ -110,7 +112,6 @@ export async function voiceFetch(action: string, params: Record<string, string> 
 }
 
 export class VoiceTransport {
-  thresholdDb = loadThreshold()
   private state = initialState
   private call?: LiveCall
   private checkEpoch = 0
@@ -202,6 +203,8 @@ export class VoiceTransport {
       if (call.input) void this.unmute()
     } else if (event.type === 'closed') {
       this.hangup(event.reason)
+    } else if (event.type === 'picture') {
+      if (event.request === call.lastInput) this.update({ picture: { stage: event.stage, seq: event.seq } })
     } else if (event.type === 'withdrawn') {
       // A revoked scene can race prefetch, playback, or an earlier answer
       // still being read. Only the delivery belonging to that scene is void.
@@ -213,6 +216,10 @@ export class VoiceTransport {
         void this.speakNext(call)
       }
     } else if (event.type === 'speech') {
+      if (event.request && event.request === call.lastInput) {
+        call.lastReply = event.message.id
+        this.update({ playbackStatus: call.output ? '已收到回复，等待朗读' : '已收到字幕' })
+      }
       call.lastSequence = Math.max(event.message.sequence, call.lastSequence)
       if (!call.output) {
         this.caption(call, event.message)
@@ -235,7 +242,8 @@ export class VoiceTransport {
     // Completed subtitles still belong to the previous shot. In-flight
     // speech is retired by its own server delivery ID, never by proximity.
     if (!call.playback) this.caption(call)
-    this.update({ heard: undefined, sound: undefined })
+    call.lastInput = call.lastReply = undefined
+    this.update({ heard: undefined, sound: undefined, picture: undefined, playbackStatus: undefined })
   }
 
   private media(call: LiveCall, message: VoiceDelivery, state: 'start' | 'end'): void {
@@ -255,6 +263,7 @@ export class VoiceTransport {
     const start = () => {
       if (signal.aborted || this.call !== call || started) return
       started = true
+      if (call.lastReply === message.id) this.update({ playbackStatus: '正在朗读' })
       this.update({ speaking: true, outputError: undefined }, 'speaking')
       this.media(call, message, 'start')
     }
@@ -264,10 +273,12 @@ export class VoiceTransport {
         signal.throwIfAborted()
         if (!response.body || response.headers.get('x-spirit-pcm-rate') !== String(PLAY_RATE)) throw new Error('无效的语音播放数据')
         await call.player.stream(response.body, signal, start)
+        if (!signal.aborted && call.lastReply === message.id) this.update({ playbackStatus: started ? '朗读完成' : '未收到声音' })
       }
     } catch (error) {
       if (call.playback === playback) call.player.stop()
       if (!signal.aborted && this.call === call) {
+        if (call.lastReply === message.id) this.update({ playbackStatus: '朗读失败' })
         const failure = breezeError(error)
         if (failure.pause) {
           call.output = undefined
@@ -323,6 +334,7 @@ export class VoiceTransport {
 
   private stopPlayback(call: LiveCall): void {
     const current = call.playback
+    if (current && current.message.id === call.lastReply) this.update({ playbackStatus: '朗读已停止' })
     call.playback = undefined
     current?.abort.abort()
     call.player.stop()
@@ -335,20 +347,23 @@ export class VoiceTransport {
     if (!capture?.grant) return
     const grant = capture.grant
     const id = requestId()
+    call.lastInput = id
+    call.lastReply = undefined
     // Start pairing now, while this utterance owns its snapshot. A previous
     // ASR request can keep the WAV in the serial queue for several seconds.
     const image = this.pictures?.current?.submit({ call: call.id!, request: id, grant }, capture.stop.signal)
     const audio = encodeVoiceWav(frames, call.context.sampleRate)
     call.framesPending++
-    this.update({ error: undefined }, 'transcribing')
+    this.update({ error: undefined, picture: undefined, playbackStatus: undefined }, 'transcribing')
     call.utterances = call.utterances.then(async () => {
-      await image
+      const stage = await image ?? 'off'
       if (capture.stop.signal.aborted || this.call !== call || call.capture !== capture) return
+      if (id === call.lastInput) this.update({ picture: { stage } })
       const response = await voiceFetch('audio', { call: call.id!, request: id, grant }, {
-        method: 'POST', signal: capture.stop.signal, headers: { 'content-type': 'audio/wav' }, body: audio,
+        method: 'POST', signal: capture.stop.signal, headers: { 'content-type': 'audio/wav', 'x-spirit-picture': stage }, body: audio,
       })
       const result = await response.json() as { text: string; sound?: string; sceneEnded?: boolean }
-      if (this.call === call && call.capture === capture) this.update({ heard: result.text || undefined,
+      if (this.call === call && call.capture === capture && id === call.lastInput) this.update({ heard: result.text || undefined,
         sound: result.sound, error: result.sceneEnded ? '画面已切换或停止，请再说一次。'
           : result.text || result.sound ? undefined : '没听清这句话，请再说一次。' })
     }).catch(error => {
@@ -382,45 +397,67 @@ export class VoiceTransport {
       const input = await status.json() as VoiceAvailability
       if (this.call !== call || call.micEpoch !== epoch) return
       if (!input.active || !input.input) throw new Error('语音服务已变化')
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false } })
-      if (this.call !== call || call.micEpoch !== epoch) { stream.getTracks().forEach(track => track.stop()); return }
-      call.openingStream = stream
+      // Resolve local processing first. Once the OS indicates that the mic is
+      // on, start listening immediately, even during the host grant round trip.
       await loadMicWorklet(call)
       if (this.call !== call || call.micEpoch !== epoch) return
       detector = await createSpeechDetector().catch(() => {
         throw new Error('人声检测未能加载，请重新开麦')
       })
       if (this.call !== call || call.micEpoch !== epoch) { detector.close(); return }
-      const permission = await voiceFetch('unmute', { call: call.id! }, { method: 'POST', signal: capture.stop.signal })
-      const { grant } = await permission.json() as { grant?: string }
-      if (!grant) throw new Error('语音授权无效')
-      capture.grant = grant
-      if (this.call !== call || call.micEpoch !== epoch) { detector.close(); this.revoke(call, grant); return }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: false } })
+      if (this.call !== call || call.micEpoch !== epoch) { detector.close(); stream.getTracks().forEach(track => track.stop()); return }
+      if (stream.getAudioTracks().some(track => track.readyState === 'ended')) throw new Error('麦克风已断开')
       const vad = detector
       const source = call.context.createMediaStreamSource(stream)
-      const node = new AudioWorkletNode(call.context, 'spirit-mic'), sink = call.context.createGain()
+      // Opt in so a page opened before a host upgrade can still consume plain PCM.
+      const node = new AudioWorkletNode(call.context, 'spirit-mic', { processorOptions: { timed: true } })
+      const sink = call.context.createGain()
       sink.gain.value = 0
       const mic = { stream, source, node, sink, detector, calibrated: false }
-      const gate = new SpeechGate(() => this.bargeIn(call), frames => this.sendFrames(call, frames), () => {
+      let pending: Float32Array[] | undefined
+      let lagMs = 0
+      const gate = new SpeechGate(() => this.bargeIn(call), frames => {
+        if (capture.grant) this.sendFrames(call, frames)
+        else pending = frames
+      }, () => {
         mic.calibrated = true
         this.update({}, this.restingPhase(call))
-      }, () => this.pictures?.current?.hear())
-      node.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        if (this.call === call && call.micEpoch === epoch) gate.frame(event.data, this.state.speaking, vad.voiced(event.data), this.thresholdDb)
+      }, () => this.pictures?.current?.hear(lagMs))
+      node.port.onmessage = (event: MessageEvent<{ pcm: Float32Array; end: number } | Float32Array>) => {
+        if (this.call !== call || call.micEpoch !== epoch || pending) return
+        // Older worklets post PCM alone. For timestamped blocks a busy UI
+        // must not substitute a later scene for buffered microphone samples.
+        const now = call.context.currentTime
+        const { pcm, end } = event.data instanceof Float32Array ? { pcm: event.data, end: now } : event.data
+        lagMs = Math.max(0, Math.round((now - end) * 1000))
+        const voiced = vad.voiced(pcm)
+        gate.frame(pcm, this.state.speaking, voiced, voiced && call.player.echo(pcm, end))
       }
       source.connect(node); node.connect(sink); sink.connect(call.context.destination)
       call.microphone = mic
       detector = undefined
-      call.openingStream = undefined
-      for (const track of stream.getAudioTracks()) track.addEventListener('ended', () => {
-        if (this.call === call && call.micEpoch === epoch) { this.mute(); this.update({ error: '麦克风已断开' }) }
-      }, { once: true })
+      const lost = () => {
+        if (this.call === call && call.micEpoch === epoch) { this.mute(); this.update({ error: '麦克风已中断，请重新开麦。' }) }
+      }
+      for (const track of stream.getAudioTracks()) {
+        track.addEventListener('ended', lost, { once: true, signal: capture.stop.signal })
+        track.addEventListener('mute', lost, { once: true, signal: capture.stop.signal })
+      }
+      node.onprocessorerror = lost
+      const permission = await voiceFetch('unmute', { call: call.id! }, { method: 'POST',
+        signal: AbortSignal.any([capture.stop.signal, AbortSignal.timeout(7000)]) })
+      const { grant } = await permission.json() as { grant?: string }
+      if (!grant) throw new Error('语音授权无效')
+      if (this.call !== call || call.micEpoch !== epoch) { this.revoke(call, grant); return }
+      capture.grant = grant
+      if (pending) { const frames = pending; pending = undefined; this.sendFrames(call, frames) }
       this.update({ listening: true, microphoneOpening: false, error: undefined }, this.restingPhase(call))
     } catch (error) {
       detector?.close()
       if (this.call === call && call.micEpoch === epoch) {
+        if (!call.microphone) stream?.getTracks().forEach(track => track.stop())
         this.releaseMic(call)
-        stream?.getTracks().forEach(track => track.stop())
         const reason = error instanceof DOMException && error.name === 'NotAllowedError' ? '未获得麦克风权限'
           : error instanceof Error && [unavailable, '人声检测未能加载，请重新开麦'].includes(error.message) ? error.message : '无法打开麦克风'
         this.update({ listening: false, microphoneOpening: false, error: reason }, this.restingPhase(call))
@@ -438,18 +475,18 @@ export class VoiceTransport {
 
   private releaseMic(call: LiveCall): void {
     this.pictures?.current?.mute()
+    call.lastInput = call.lastReply = undefined
     call.micEpoch++
     const capture = call.capture
     call.capture = undefined
     capture?.stop.abort()
     if (capture?.grant) this.revoke(call, capture.grant)
     call.recording = false
-    call.openingStream?.getTracks().forEach(track => track.stop())
-    call.openingStream = undefined
     const mic = call.microphone
     call.microphone = undefined
     if (!mic) return
     mic.node.port.onmessage = null
+    mic.node.onprocessorerror = null
     mic.node.port.close()
     mic.detector.close()
     mic.source.disconnect(); mic.node.disconnect(); mic.sink.disconnect()
@@ -460,7 +497,7 @@ export class VoiceTransport {
     const call = this.call
     if (!call) return
     this.releaseMic(call)
-    this.update({ listening: false, microphoneOpening: false, error: undefined }, this.restingPhase(call))
+    this.update({ listening: false, microphoneOpening: false, error: undefined, picture: undefined, playbackStatus: undefined }, this.restingPhase(call))
     void this.speakNext(call)
   }
 
@@ -480,7 +517,8 @@ export class VoiceTransport {
     this.sendHangup(call)
     void call.context.close().catch(() => {})
     this.update({ connected: false, callId: undefined, listening: false, speaking: false, error: reason, outputError: undefined, outputLabel: undefined,
-      heard: undefined, sound: undefined, caption: undefined, microphoneAvailable: undefined, microphoneOpening: undefined }, reason ? 'disconnected' : 'idle')
+      heard: undefined, sound: undefined, caption: undefined, microphoneAvailable: undefined, microphoneOpening: undefined,
+      picture: undefined, playbackStatus: undefined }, reason ? 'disconnected' : 'idle')
   }
 }
 
@@ -562,7 +600,6 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
   const [transport] = useState(() => new VoiceTransport(setState, camera))
   useLayoutEffect(() => { transport.changeScene() }, [transport, pictures?.scene])
   const [preference, setPreference] = useState(loadOutputPreference)
-  const [threshold, setThreshold] = useState(transport.thresholdDb)
   useEffect(() => {
     if (!active) { transport.hangup(); return }
     const controller = new AbortController()
@@ -590,6 +627,10 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
   const idle = !connected && state.phase !== 'connecting' && active
   const showBreezeSetup = idle || connected && !!state.outputError
   const micOn = state.listening || state.microphoneOpening
+  const picture = state.picture
+  const warning = picture && !['off', 'sent', 'paired', 'dispatched'].includes(picture.stage)
+  const pictureText = picture && (picture.seq ? `第 ${picture.seq} 帧 · ` : '') + pictureLabels[picture.stage]
+    + (warning && picture.stage !== 'failed' ? '，本句无图' : '')
   return <div className="spirit-voice">
     <p className="spirit-voice-status" data-phase={state.phase} data-error={!!error || undefined} role="status">
       {error || (!active ? '当前无法通话' : state.microphoneOpening && !state.speaking ? '正在打开麦克风' : state.label)}
@@ -598,6 +639,8 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
         {selected && ' Breeze 接收回复文字并计费。'}
       </span>}
     </p>
+    {connected && picture && (videoButtons || warning) && <p role="status" className="spirit-voice-picture"
+      data-stage={picture.stage} data-warning={warning || undefined}>{pictureText}</p>}
     {connected && state.heard && <p className="spirit-voice-heard" title={state.heard}>刚听到：{state.heard}</p>}
     {connected && state.sound && (!videoButtons || !state.heard) && <p className="spirit-voice-heard" title={state.sound}>声音观察 · {state.sound}</p>}
     {connected && state.caption && <p className="spirit-voice-caption" aria-live="polite">精神：{state.caption}</p>}
@@ -625,13 +668,6 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
           <button type="button" onClick={() => void transport.check()}>检查语音</button>
         </div>}
         {(idle || connected) && availability && <div className="spirit-voice-providers">
-          {availability.input && <label>开口阈值 <input type="range" min="-54" max="-24" step="1" value={threshold}
-            aria-label="开口阈值" aria-valuetext={threshold + ' dBFS'} onChange={event => {
-              const value = Number(event.target.value)
-              transport.thresholdDb = value
-              setThreshold(value)
-              try { window.localStorage.setItem('personal-spirit:mic-threshold-db', String(value)) } catch { /* Applies to this call. */ }
-            }} /> {threshold} dBFS（调高可减少误触）</label>}
           <label>通话输出 <select aria-label="通话输出" value={preference} disabled={connected} onChange={event => {
             const value = event.target.value as OutputPreference
             setPreference(value)
@@ -643,6 +679,8 @@ export function VoiceCall({ active = true, optionsOpen = false, optionsId, onCal
           {idle && <span>通话输出 · {outputLabel(selected)}</span>}
           {availability.input ? <span>输入 · {availability.input.name} · 主会话 {availability.input.model}</span>
             : <span>{availability.inputError ?? '未配置云端语音输入'}</span>}
+          {availability.input && <span>浏览器在本机自动适应环境声音。</span>}
+          {connected && picture && <span>上句 · {pictureText}{state.playbackStatus && ' · ' + state.playbackStatus}</span>}
         </div>}
         {showBreezeSetup && <div className="spirit-voice-setup">
           {missingKey ? <p>在 Harness 凭据中保存 <code>BREEZE_API_KEY</code>，再点「检查语音」。请勿把密钥发到聊天中。</p>

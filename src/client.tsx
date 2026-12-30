@@ -1,6 +1,6 @@
 import { isClaude, modelNotice } from './model-policy.ts'
 import { spiritFetch } from './web-client.ts'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
@@ -14,39 +14,20 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { NativeInteractions } from './native-interactions.tsx'
 import { observeMediationBadges, type NativeConversations } from './native-mediation-badges.ts'
 import { SpiritWindow, spiritRequest } from './spirit-ui.tsx'
-import type { PersonalService } from './service.ts'
 import type { Experience, Memory } from './experience.ts'
-import type { ActivationReceipt, ActivationStatus } from './activation.ts'
+import type { ActivationStatus } from './activation.ts'
+import { ReadingExpired } from './motion-feed.ts'
+import type { AtlasReader,AtlasReply } from './history-atlas.ts'
+import type { MotionPage } from './motion-history.ts'
+import { ActivityBoard } from './activity-board.tsx'
+import boardCss from './activity-board.css?raw'
 import css from './style.css?raw'
 
-type PermissionMode = 'full' | 'ask'
+import type { State, PermissionMode, ChangeView, ReceiptView, Original, PanelLocation } from './panel-state.ts'
+export type { State } from './panel-state.ts'
 type ControlAction = 'pause' | 'resume' | 'stop' | 'recover'
-type SessionView = { id: string; title: string; status?: string; model?: string; effort?: string; reason?: string }
-type IntentionView = { id: string; title: string; reason: string; state: string; sessionId?: string; question?: string }
-type ActivityView = { id: string; at: string; kind: string; summary: string; reason?: string; sessionId?: string }
-type ChangeView = { id: string; at: string; summary: string; reason?: string; status?: string; sessionId?: string;
-  activation?: { target: string; required: 'plugin-reload' | 'host-restart'; status: 'pending' }[] }
-type ReceiptView = Pick<ActivationReceipt, 'id' | 'changeId' | 'status' | 'requestedAt' | 'updatedAt' | 'loadedAt' | 'error' | 'runtime'>
-type Snapshot = ReturnType<PersonalService['snapshot']>
-type State = Pick<Snapshot, 'tasks' | 'memories' | 'health' | 'busy'> & {
-  mainId: string
-  permissions?: { mode: PermissionMode; status: 'applied' | 'pending' | 'error'; detail?: string; scope?: string; nativePreset?: string; revision?: number }
-  viewVersion?: string
-  autonomy?: { state: 'running' | 'paused' | 'stopped'; reason?: string; recoverable?: boolean }
-  sessions?: SessionView[]
-  intentions?: IntentionView[]
-  activity?: ActivityView[]
-  changes?: ChangeView[]
-  activation?: { supervisor?: unknown; receipts: ReceiptView[] }
-}
-type Task = State['tasks'][number]
-type Tab = 'activity' | 'sessions' | 'tasks' | 'memory' | 'changes'
-const tabs: { id: Tab; label: string }[] = [
-  { id: 'activity', label: '活动' }, { id: 'sessions', label: '会话' }, { id: 'tasks', label: '事情' },
-  { id: 'memory', label: '记忆' }, { id: 'changes', label: '自身改动' },
-]
 const labels: Record<string, string> = {
-  progress: '进行中', waiting: '等待继续', ready: '已交付', blocked: '等待决定', failed: '受阻',
+  open: '待推进', done: '已完成', cancelled: '已取消', progress: '进行中', waiting: '等待继续', ready: '已交付', blocked: '等待决定', failed: '受阻',
   dropped: '已结束', stopped: '已停止', completed: '已完成', pending: '等待执行', running: '进行中', ended: '已结束',
   idle: '空闲', busy: '运行中', paused: '已暂停', proposed: '待考虑', active: '推进中', dismissed: '已搁置',
   accepted: '已采纳', rejected: '未采纳', planned: '已计划', applied: '已应用', verified: '已验证',
@@ -77,7 +58,7 @@ const hasMeaning = (value: unknown) => isRecord(value) && typeof value.name === 
   && value.cases.every(item => isRecord(item) && typeof item.condition === 'string'
     && typeof item.outcome === 'string' && Object.hasOwn(outcomes, item.outcome) && ids(item.materialIds))
 const currentMemory = (memory: Memory) => memory.state === 'active' || memory.state === 'accepted'
-const usableMemory = (memory: Memory) => currentMemory(memory) && memory.meaning?.usable !== false
+
 function dateLabel(value: string): string {
   const date = new Date(value)
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : value || '时间未记录'
@@ -88,7 +69,7 @@ function SessionArrow() {
   </svg>
 }
 
-async function request<T>(path: string, data?: unknown, signal?: AbortSignal, viewVersion?: string): Promise<T> {
+async function request<T>(path: string, data?: unknown, signal?: AbortSignal, viewVersion?: string, scope?:string): Promise<T> {
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
@@ -97,17 +78,32 @@ async function request<T>(path: string, data?: unknown, signal?: AbortSignal, vi
   try {
     const response = await spiritFetch(`/personal-spirit/api/${path}`, {
       method: data === undefined ? 'GET' : 'POST', signal: controller.signal,
-      ...(viewVersion ? { headers: { 'x-spirit-view': viewVersion } } : {}),
-      ...(data === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }),
+      headers: { ...(viewVersion && { 'x-spirit-view':viewVersion }), ...(scope && { 'x-spirit-reading':scope }),
+        ...(data!==undefined&&{ 'content-type': 'application/json' }) },
+      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
     })
+    const reading = response.headers?.get('x-spirit-reading')
+    if (response.status === 401 || response.status === 403 || scope && (response.status===409 || response.ok && reading !== scope)) {
+      throw new ReadingExpired()
+    }
     let result: unknown
     try { result = await response.json() } catch { throw new Error(response.ok ? '服务返回了无法读取的数据，请重试。' : `请求失败（HTTP ${response.status}），请重试。`) }
     if (!response.ok) throw new Error(isRecord(result) && typeof result.error === 'string' ? result.error : `请求失败（HTTP ${response.status}）`)
+    if (path==='state' && reading && isRecord(result)) result.reading = reading
     return result as T
   } catch (error) {
     if (controller.signal.aborted && !signal?.aborted) throw new Error('请求超时，当前状态尚未确认。请刷新后查看。')
     throw error
   } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort) }
+}
+
+const readAtlas:AtlasReader=(input,signal,scope)=>request<AtlasReply>('history',input,signal,undefined,scope)
+const readMotion = (cursor:string|undefined, signal:AbortSignal, since?:string, scope?:string, core?:boolean) => {
+  const params=new URLSearchParams()
+  if (core) {params.set('core','1');params.set('early','1')}
+  if (cursor) {params.set('cursor',cursor);params.set('batch','1')}
+  if (since) params.set('since',since)
+  return request<MotionPage|MotionPage[]>('motion'+(params.size?'?'+params:''),undefined,signal,undefined,scope)
 }
 
 /** Refuse an incompatible response instead of rendering a blank panel or claiming a permission mode. */
@@ -129,10 +125,30 @@ function readState(value: unknown, base?: State): State {
   if (value.autonomy !== undefined && (!isRecord(value.autonomy) || !['running', 'paused', 'stopped'].includes(String(value.autonomy.state)))) {
     throw new Error('运行状态无法读取，请刷新后查看。')
   }
-  for (const key of ['sessions', 'intentions', 'activity', 'changes']) {
+  for (const key of ['sessions', 'intentions', 'activity', 'changes', 'reflections', 'decisions', 'opportunities', 'revisits']) {
     if (value[key] !== undefined && (!Array.isArray(value[key]) || value[key].some(item => !isRecord(item) || typeof item.id !== 'string'))) {
       throw new Error('活动记录无法读取，请刷新后查看。')
     }
+  }
+  if (value.largeHistory!==undefined&&typeof value.largeHistory!=='boolean'
+    || value.motionVersion !== undefined && typeof value.motionVersion !== 'string'
+    || Array.isArray(value.opportunities) && value.opportunities.some(o=>!Array.isArray(o.revisitIds))
+    || Array.isArray(value.intentions) && value.intentions.some(i=>i.eventIds !== undefined && !ids(i.eventIds))
+    || Array.isArray(value.changes) && value.changes.some(c=>c.history !== undefined && !Array.isArray(c.history))) {
+    throw new Error('历史记录格式无法读取，请刷新后查看。')
+  }
+  if (value.runtime !== undefined && (!isRecord(value.runtime) || typeof value.runtime.version !== 'string'
+      || typeof value.runtime.runtimeHash !== 'string')
+    || value.working !== undefined && (!isRecord(value.working) || value.working.question !== undefined && typeof value.working.question !== 'string'
+      || value.working.tool !== undefined && typeof value.working.tool !== 'string')
+    || value.pursuit !== undefined && (!isRecord(value.pursuit) || typeof value.pursuit.goal !== 'string'
+      || value.pursuit.reviewed !== undefined && !Array.isArray(value.pursuit.reviewed)
+      || typeof value.pursuit.phase !== 'string' || !Array.isArray(value.pursuit.observed)
+      || value.pursuit.observed.some(o => !isRecord(o) || typeof o.name !== 'string' || !Number.isInteger(o.throughSeq))
+      || !Array.isArray(value.pursuit.criteria) || value.pursuit.criteria.some(c => typeof c !== 'string'))
+    || value.deliveries !== undefined && (!Array.isArray(value.deliveries) || value.deliveries.some(d => !isRecord(d)
+      || !Array.isArray(d.names) || !d.names.length || d.names.some(n => typeof n !== 'string')))) {
+    throw new Error('无法确认当前工作或交付状态，请刷新后查看。')
   }
   if (value.activation !== undefined && (!isRecord(value.activation) || !Array.isArray(value.activation.receipts)
     || value.activation.receipts.some(item => !isRecord(item) || typeof item.id !== 'string' || typeof item.changeId !== 'string'
@@ -292,9 +308,9 @@ function MemoryRecord({ memory, related, byId, follow, busy, decide, open, showT
   </article>
 }
 
-function Memories({ state, ...controls }: MemoryControls & { state: State }) {
-  const [query, setQuery] = useState(''), [selected, setSelected] = useState<string>()
-  const heading = useRef<HTMLHeadingElement>(null)
+function MemorySource({ state, id, follow, ...controls }: MemoryControls & {
+  state: State; id: string; follow(id:string):void
+}) {
   const { byId, citedBy } = useMemo(() => {
     const byId = new Map(state.memories.filter(m => m.state !== 'forgotten').map(m => [m.id, m]))
     const citedBy = new Map<string, string[]>()
@@ -305,64 +321,96 @@ function Memories({ state, ...controls }: MemoryControls & { state: State }) {
     }
     return { byId, citedBy }
   }, [state.memories])
-  const [visible, setVisible] = useState(40)
-  const focus = selected && byId.get(selected)
-  const follow = (id?: string) => { setSelected(id); heading.current?.focus() }
-  const needle = query.trim().toLowerCase()
-  const { current, history } = useMemo(() => {
-    const records = Array.from(byId.values()).filter(memory => !needle ||
-      [memory.meaning?.name, memory.statement, memory.id, memory.limits, memory.provenance?.reason,
-        ...memory.meaning?.cases.map(item => item.condition) ?? []].some(value => value?.toLowerCase().includes(needle)))
-    return { current: records.filter(m => currentMemory(m) || m.state === 'proposed'),
-      history: records.filter(m => !currentMemory(m) && m.state !== 'proposed') }
-  }, [byId, needle])
-  const taskIds = useMemo(() => new Set(state.tasks.map(task => task.id)), [state.tasks])
-  const card = (memory: Memory) => <MemoryRecord {...controls} key={memory.id} memory={memory} related={citedBy.get(memory.id) ?? []}
-    hasTask={!!memory.ticketId && taskIds.has(memory.ticketId)} byId={byId} follow={follow} />
-  return <section className="spirit-section">
-    <h2 ref={heading} tabIndex={-1}>留下的记忆</h2>
+  const memory = byId.get(id)
+  if (!memory) return <p>这条记忆已不可用。</p>
+  const revisions = [...byId.values()].filter(item => item.replaces === id)
+  return <>
+    <MemoryRecord {...controls} key={id} memory={memory} related={citedBy.get(id) ?? []}
+      hasTask={!!memory.ticketId && state.tasks.some(task=>task.id===memory.ticketId)} byId={byId} follow={follow} />
+    {revisions.map(item => <button className="spirit-link" key={item.id} onClick={()=>follow(item.id)}>
+      查看后续版本 · {item.meaning?.name || item.statement}</button>)}
     <p className="spirit-muted">接纳只确认这条记录。模型和外部材料都不能授予操作权限。撤回后停止采用，历史仍可查看。</p>
-    {!byId.size ? <div className="spirit-empty-inline">目前没有长期记忆。</div> : focus ? <>
-      <button onClick={() => follow()}>返回记忆列表</button>{card(focus)}
-    </> : <>
-      <input className="spirit-memory-search" type="search" aria-label="搜索记忆" placeholder="按名称、内容、条件或编号查找"
-        value={query} onChange={event => { setQuery(event.target.value); setVisible(40) }} />
-      {!current.length && !history.length && <p className="spirit-empty-inline">没有匹配的记忆。</p>}
-      {current.slice(0, visible).map(card)}
-      {current.length > visible && <button onClick={() => setVisible(value => value + 40)}>查看更多当前记忆（余 {current.length - visible} 条）</button>}
-      {!!history.length && <details key={needle ? 'search' : 'all'} open={needle ? true : undefined}>
-        <summary>已修订或撤回的记录（{history.length}）</summary>{history.slice(0, visible).map(card)}
-        {history.length > visible && <button onClick={() => setVisible(value => value + 40)}>查看更多历史（余 {history.length - visible} 条）</button>}
-      </details>}
-    </>}
-  </section>
+  </>
 }
 
-export function Panel({ openSession, embedded = false }: { openSession: (id: string) => Promise<unknown>; embedded?: boolean }) {
+// Resolve one exact record on each read, including after a poll, edit or revocation.
+// Never fall through to a different task, memory or session when an address expires.
+function OriginalRecord({ target, state, follow, stop, ...controls }: Omit<MemoryControls,'showTask'> & {
+  target: Original; state: State; follow(item: Original): void; stop(id: string): void
+}) {
+  const {busy, open} = controls
+  const {kind, id} = target
+  if (kind === 'memory') return <MemorySource {...controls} id={id} state={state}
+    follow={next => follow({kind:'memory',id:next})} showTask={task => follow({kind:'task',id:task})} />
+  if (kind === 'session') {
+    const item = state.sessions?.find(row=>row.id===id)
+    return item ? <article className="spirit-record" key={item.id}><div className="spirit-record-heading"><h3>{item.title || '未命名会话'}</h3>
+            {item.status && <span className="spirit-tag">{labels[item.status] ?? item.status}</span>}</div>{item.reason && <p className="spirit-prose">{item.reason}</p>}
+            <dl className="spirit-meta"><dt>模型</dt><dd>{item.model || '尚未选定'}</dd>{item.effort && <><dt>推理强度</dt><dd>{item.effort}</dd></>}</dl>
+            <button disabled={busy} onClick={() => void open(item.id)}>打开会话 <SessionArrow /></button></article> : <p>这次会话已不可用。</p>
+  }
+  if (kind === 'change') {
+    const item = state.changes?.find(row=>row.id===id)
+    return item ? <article className="spirit-record" key={item.id}><div className="spirit-record-heading"><h3>{item.summary}</h3>{item.status && <span className="spirit-tag">{changeStates[item.status] ?? labels[item.status] ?? item.status}</span>}</div>
+            {item.reason && <p className="spirit-prose">改动原因：{item.reason}</p>}<Activation change={item} receipts={state.activation?.receipts} />
+            <div className="spirit-record-meta"><time dateTime={item.at}>{dateLabel(item.at)}</time>
+              {item.sessionId && <button className="spirit-link" disabled={busy} onClick={() => void open(item.sessionId!)}>查看相关会话</button>}</div></article> : <p>这条改动已不可用。</p>
+  }
+  const task = state.tasks.find(item => item.id === id)
+  if (!task) return <p>这件事已不可用。</p>
+  const status = task.ended?.outcome ?? task.assignments.at(-1)?.report?.state ?? task.assignments.at(-1)?.state ?? 'pending'
+  return <div className="spirit-task"><div className="spirit-record-heading"><div><span className="spirit-tag">{labels[status] ?? status}</span><h2>{task.title}</h2></div>
+    <div className="spirit-actions"><button disabled={busy} onClick={() => void open(task.sessionId)}>查看执行会话 <SessionArrow /></button>
+      {!task.ended && <button disabled={busy} className="spirit-danger" onClick={() => stop(task.id)}>停止这件事</button>}</div></div>
+    {task.attention && <section className="spirit-attention"><h3>等待你的决定</h3><p className="spirit-prose">{task.attention.question}</p><button disabled={busy} onClick={() => void open(state.mainId)}>回到对话</button></section>}
+    {task.assignments.at(-1)?.report && <section className="spirit-section"><h3>最近进展</h3><p className="spirit-prose">{task.assignments.at(-1)!.report!.summary}</p></section>}
+    <section className="spirit-section"><h3>这件事的来由</h3>
+      {task.experience?.source && <p className="spirit-muted">{task.experience.source.kind === 'self' ? '精神主动发起' : '来自本人请求'}</p>}
+      <p className="spirit-prose">{task.mandate?.scope || '尚未记录。'}</p>
+      {task.experience?.source?.kind === 'self' && <p className="spirit-prose">发起原因：{task.experience.source.reason}</p>}
+    </section>
+    {task.experience?.result && <section className="spirit-section"><h3>留下的成果</h3><p className="spirit-prose">{task.experience.result.text}</p>{task.experience.result.limits && <p className="spirit-muted spirit-prose">尚有限制：{task.experience.result.limits}</p>}</section>}
+    <History experience={task.experience} />
+  </div>
+}
+
+export function Panel({ openSession, embedded = false, location }: { location?:PanelLocation; openSession: (id: string) => Promise<unknown>; embedded?: boolean }) {
   const [state, setState] = useState<State>(), [readError, setReadError] = useState(''), [actionError, setActionError] = useState('')
-  const [selected, setSelected] = useState<string>(), [tab, setTab] = useState<Tab>('activity')
   const [pending, setPending] = useState<string>(), [reloading, setReloading] = useState(false), [notice, setNotice] = useState('')
+  const [recordNotice, setRecordNotice] = useState('')
   const [permissionDraft, setPermissionDraft] = useState<PermissionMode>(), [updatedAt, setUpdatedAt] = useState<string>()
   const live = useRef(false), sequence = useRef(0), acting = useRef(false), fetching = useRef(false), life = useRef<AbortController>(undefined)
   const panelId = useId()
   const previous = useRef<State | undefined>(undefined)
+  const clearReading = useCallback(() => {
+    sequence.current++
+    fetching.current = false
+    previous.current = undefined
+    setNotice(''); setActionError(''); setRecordNotice('')
+    setState(undefined); setPermissionDraft(undefined)
+    setReadError(new ReadingExpired().message)
+    if (location) delete location.activity
+  },[location])
   const refresh = useCallback(async () => {
     const id = ++sequence.current
     fetching.current = true
     try {
       const base = previous.current
-      const data = await request<unknown>('state', undefined, life.current?.signal, base?.viewVersion)
+      const data = await request<unknown>('state', undefined, life.current?.signal, base?.viewVersion, base?.reading)
       // A delta is valid only against the exact response this request named.
       // Keep this cache in the mounted panel, never in browser storage.
       const next = readState(isRecord(data) && data.unchanged === true && base?.viewVersion && data.viewVersion === base.viewVersion
-        ? { ...data, memories: base.memories, tasks: base.tasks } : data, base)
+        ? { ...data, memories: base.memories, tasks: base.tasks, reflections: base.reflections, methods: base.methods } : data, base)
       if (live.current && id === sequence.current) { previous.current = next; setState(next); setReadError(''); setUpdatedAt(new Date().toISOString()) }
       return next
     } catch (error) {
-      if (live.current && id === sequence.current) setReadError(message(error))
+      if (live.current && id === sequence.current) {
+        if (error instanceof ReadingExpired) clearReading()
+        else setReadError(message(error))
+      }
       throw error
     } finally { if (id === sequence.current) fetching.current = false }
-  }, [])
+  }, [clearReading])
   useEffect(() => {
     live.current = true; life.current = new AbortController()
     void refresh().catch(() => {})
@@ -378,13 +426,15 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
   const act = async (key: string, action: () => Promise<unknown>, success = '', reload = true) => {
     if (acting.current) return false
     acting.current = true; sequence.current++; fetching.current = false
-    setPending(key); setActionError(''); setNotice('')
+    const local = /^(memory|session|stop):/.test(key)
+    setPending(key); setActionError(''); setRecordNotice('')
+    if (!local) setNotice('')
     let submitted = false
     try {
       await action(); submitted = true
       if (!live.current) return false
       if (reload) await refresh()
-      if (live.current) setNotice(success)
+      if (live.current) (local ? setRecordNotice : setNotice)(success)
       return true
     } catch (error) {
       // A failed response can arrive after a partial server-side change. Read back, never retry the mutation automatically.
@@ -403,59 +453,44 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
     const link = document.createElement('a'); link.href = url; link.download = '精神记录.json'
     document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000)
   }, '已准备记录文件。', false)
-  const changeTab = (event: KeyboardEvent<HTMLDivElement>) => {
-    const index = tabs.findIndex(item => item.id === tab)
-    const indices: Record<string, number> = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }
-    const next = indices[event.key]
-    if (next === undefined) return
-    event.preventDefault(); setTab(tabs[next]!.id)
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
-  }
-  const task = state?.tasks.find(item => item.id === selected) ?? state?.tasks[0]
-  const taskStatus = (item: Task) => item.ended?.outcome ?? item.assignments.at(-1)?.report?.state ?? item.assignments.at(-1)?.state ?? 'pending'
   const permission = state?.permissions, chosenPermission = permissionDraft ?? permission?.mode
   const permissionChanged = !!permission && chosenPermission !== permission.mode
   const busy = !!pending
+  const localAction = pending && /^(memory|session|stop):/.test(pending)
   const healthErrors = Object.entries(state?.health ?? {}).filter(([, value]) => value?.state === 'error')
   const decisions = state?.intentions?.filter(item => item.question) ?? []
-  const shownSessions = embedded ? state?.sessions?.filter(item => item.id !== state.mainId) : state?.sessions
-  const usableCount = useMemo(() => state?.memories.filter(usableMemory).length, [state?.memories])
-  const count: Partial<Record<Tab, number>> = state ? { sessions: shownSessions?.length, tasks: state.tasks.length,
-    memory: usableCount, changes: state.changes?.length } : {}
-
-  return <div className="spirit"><style>{css}</style><div className="spirit-content">
-    <header className="spirit-header">{!embedded && <div><h1>精神</h1><p className="spirit-muted">会话、正在做的事，以及留下的经验。</p></div>}
-      <div className="spirit-actions"><button disabled={!state || busy} onClick={() => void exportData()}>导出记录</button>
-        {!embedded && <button className="spirit-primary" disabled={!state || busy} onClick={() => state && void open(state.mainId)}>与精神对话 <SessionArrow /></button>}</div>
-    </header>
+  return <div className="spirit"><style>{css}{boardCss}</style><div className="spirit-content">
+    {!embedded && <header className="spirit-header"><div><h1>精神</h1><p className="spirit-muted">会话、正在做的事，以及留下的经验。</p></div>
+      <button className="spirit-primary" disabled={!state || busy} onClick={() => state && void open(state.mainId)}>与精神对话 <SessionArrow /></button>
+    </header>}
     {readError && <div role="alert" className="spirit-error"><div><strong>{state ? '最新状态读取失败' : '暂时无法读取精神'}</strong><p>{readError}</p>
       {state && <p>下方保留上次读取的记录，运行和权限状态可能已变化。</p>}</div><button disabled={reloading || busy} onClick={() => void retry()}>{reloading ? '正在重试…' : '重试'}</button></div>}
     {actionError && <div role="alert" className="spirit-error"><p>{actionError}</p><button onClick={() => setActionError('')}>关闭提示</button></div>}
-    <div className="spirit-live" role="status" aria-live="polite">{pending ? '正在处理…' : notice}</div>
+    <div className="spirit-live" role="status" aria-live="polite">{pending && !localAction ? '正在处理…' : notice}</div>
     {!state ? !readError && <div className="spirit-empty" role="status">正在读取精神的状态与记录…</div> : <>
       <div className="spirit-overview">
-        <section className="spirit-card spirit-runtime" aria-labelledby={`${panelId}-runtime`}>
-          <h2 id={`${panelId}-runtime`}>运行状态</h2>
+        <section className="spirit-runtime" aria-labelledby={`${panelId}-runtime`}>
+          <h2 className="spirit-sr-only" id={`${panelId}-runtime`}>运行状态</h2>
           <p className="spirit-runtime-title"><span className="spirit-dot" data-state={state.autonomy?.state ?? 'unknown'} aria-hidden="true" />
-            {state.autonomy ? ({ running: state.busy ? '正在推进' : '已就绪', paused: '已暂停', stopped: '已停止' }[state.autonomy.state]) : '尚未同步运行状态'}</p>
-          {state.autonomy?.reason && <p className="spirit-prose">{state.autonomy.reason}</p>}
-          <p className="spirit-muted">{state.busy ? `${state.busy} 个执行会话正在运行。` : '当前没有运行中的执行会话。'}</p>
-          {!!decisions.length && <p className="spirit-attention-text">有 {decisions.length} 项主动意图等待你的回应。</p>}
+            {state.autonomy ? ({ running: state.busy || state.working || state.sessions?.some(s => s.status === 'running') ? '正在推进' : '已就绪', paused: '已暂停', stopped: '已停止' }[state.autonomy.state]) : '尚未同步运行状态'}</p>
           <div className="spirit-actions">
             {state.autonomy?.state === 'running' ? <button disabled={busy} onClick={() => void control('pause')}>暂停活动</button>
               : state.autonomy && <button disabled={busy} onClick={() => void control('resume')}>恢复活动</button>}
             <button className="spirit-danger" disabled={busy || !state.autonomy || state.autonomy.state === 'stopped'} onClick={() => void control('stop')}>停止所有活动</button>
+            <button disabled={busy} onClick={() => void exportData()}>导出记录</button>
           </div>
+          {!!decisions.length && <p className="spirit-attention-text">有 {decisions.length} 项主动意图等待你的回应。</p>}
           {state.autonomy?.recoverable && <div className="spirit-recovery"><p>有尚未形成判断或需要重试的思考机会。重试会重新提交这些机会，让精神继续判断。</p>
             {state.autonomy.state !== 'running' && <p className="spirit-muted">先恢复活动，再重试未决思考。</p>}
             {permission?.status !== 'applied' && <p className="spirit-muted">权限生效后可以重试。</p>}
-            <div className="spirit-actions"><button onClick={() => setTab('activity')}>查看活动</button><button disabled={busy || state.autonomy.state !== 'running' || permission?.status !== 'applied'} onClick={() => void control('recover')}>重试未决思考</button></div></div>}
+            <div className="spirit-actions"><button disabled={busy || state.autonomy.state !== 'running' || permission?.status !== 'applied'} onClick={() => void control('recover')}>重试未决思考</button></div></div>}
         </section>
-        <section className="spirit-card spirit-permissions" aria-labelledby={`${panelId}-permission`}>
-          <h2 id={`${panelId}-permission`}>访问权限</h2>
-          <p className="spirit-permission-status" role={permission?.status === 'error' ? 'alert' : undefined}>
+        <details className="spirit-permissions">
+          <summary>访问权限　<span className="spirit-permission-status" role={permission?.status === 'error' ? 'alert' : undefined}>
             {permission ? `${permissionLabels[permission.mode]} · ${{ applied: '已生效', pending: '正在应用', error: '应用未完成' }[permission.status]}` : '当前权限尚未同步'}
-          </p>
+          </span>{state.runtime && <small title={state.runtime.runtimeHash}>运行 v{state.runtime.version}</small>}</summary>
+          {state.autonomy?.reason && <p className="spirit-prose">{state.autonomy.reason}</p>}
+          {state.runtime && <p className="spirit-muted">已加载服务端　{state.runtime.runtimeHash.slice(0,12)}</p>}
           <form onSubmit={event => { event.preventDefault(); if (!chosenPermission || !permission || busy) return
             void act('permissions', () => request('permissions', { mode: chosenPermission }, life.current?.signal), '权限状态已同步。').then(ok => { if (ok && live.current) setPermissionDraft(undefined) }) }}>
             <fieldset disabled={!permission || busy}><legend className="spirit-sr-only">选择精神的访问权限</legend>
@@ -469,63 +504,21 @@ export function Panel({ openSession, embedded = false }: { openSession: (id: str
             <div className="spirit-actions"><button type="submit" disabled={busy || !permission || permission.status === 'pending' || !permissionChanged && permission.status === 'applied'}>{pending === 'permissions' ? '正在应用…' : '应用权限'}</button>
               {permissionChanged && <small>尚未应用所选权限</small>}</div>
           </form>
-        </section>
+        </details>
       </div>
       {!!healthErrors.length && <div role="alert" className="spirit-error"><div><strong>有运行问题需要查看</strong>{healthErrors.map(([name, value]) => <p key={name}>{name}：{value.detail}</p>)}</div></div>}
-      <div className="spirit-tabs" role="tablist" aria-label="精神记录" onKeyDown={changeTab}>
-        {tabs.map(item => <button key={item.id} role="tab" id={`${panelId}-tab-${item.id}`} aria-controls={`${panelId}-panel-${item.id}`}
-          aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)}>{item.label}{count[item.id] !== undefined && <span>{count[item.id]}</span>}</button>)}
-      </div>
-      <div className="spirit-tabpanel" role="tabpanel" id={`${panelId}-panel-${tab}`} aria-labelledby={`${panelId}-tab-${tab}`} tabIndex={0}>
-        {tab === 'activity' && <>
-          <section className="spirit-section"><h2>主动意图</h2><p className="spirit-muted">查看精神想推进什么、为什么，以及哪些事正在等你决定。</p>
-            {!state.intentions?.length && <p className="spirit-empty-inline">{state.intentions ? '目前没有记录中的主动意图。' : '主动意图尚未同步。'}</p>}
-            {state.intentions?.map(item => <article className="spirit-record" key={item.id}><div className="spirit-record-heading"><h3>{item.title}</h3><span className="spirit-tag">{labels[item.state] ?? item.state}</span></div>
-              <p className="spirit-prose">{item.reason || '尚未记录行动理由。'}</p>{item.question && <div className="spirit-attention"><strong>等待你的决定</strong><p className="spirit-prose">{item.question}</p></div>}
-              {(item.sessionId || item.question) && <button disabled={busy} onClick={() => void open(item.sessionId ?? state.mainId)}>进入相关会话 <SessionArrow /></button>}
-            </article>)}
-          </section>
-          <section className="spirit-section"><h2>最近活动</h2>
-            {!state.activity?.length && <p className="spirit-empty-inline">{state.activity ? '尚无活动记录。可以从与精神对话开始。' : '活动记录尚未同步。'}</p>}
-            <ol className="spirit-timeline">{state.activity?.map(item => <li key={item.id}><p className="spirit-prose">{item.summary}</p>
-              {item.reason && <p className="spirit-muted spirit-prose">缘由：{item.reason}</p>}<div className="spirit-record-meta"><time dateTime={item.at}>{dateLabel(item.at)}</time>
-                {item.sessionId && <button className="spirit-link" disabled={busy} onClick={() => void open(item.sessionId!)}>查看会话</button>}</div></li>)}</ol>
-          </section>
-        </>}
-        {tab === 'sessions' && <section className="spirit-section"><h2>会话</h2><p className="spirit-muted">其他会话可从记录中的来源打开，主会话的待确认请求在通讯窗处理。</p>
-          {!shownSessions?.length && <div className="spirit-empty-inline">{shownSessions ? '当前没有已登记的会话。' : '会话列表尚未同步。'}</div>}
-          <div className="spirit-session-list">{shownSessions?.map(item => <article className="spirit-record" key={item.id}><div className="spirit-record-heading"><h3>{item.title || '未命名会话'}</h3>
-            {item.status && <span className="spirit-tag">{labels[item.status] ?? item.status}</span>}</div>{item.reason && <p className="spirit-prose">{item.reason}</p>}
-            <dl className="spirit-meta"><dt>模型</dt><dd>{item.model || '尚未选定'}</dd>{item.effort && <><dt>推理强度</dt><dd>{item.effort}</dd></>}</dl>
-            <button disabled={busy} onClick={() => void open(item.id)}>打开会话 <SessionArrow /></button></article>)}</div>
-        </section>}
-        {tab === 'tasks' && (!task ? <div className="spirit-empty"><h2>还没有记录中的事情</h2><p>与精神对话后，持续推进的事情会在这里留下进展和相关会话。</p></div>
-          : <div className="spirit-columns"><aside aria-label="事情列表">{state.tasks.map(item => <button key={item.id} aria-pressed={task.id === item.id} onClick={() => setSelected(item.id)}>
-            <strong>{item.title}</strong><small>{labels[taskStatus(item)] ?? taskStatus(item)}</small></button>)}</aside>
-            <div className="spirit-task"><div className="spirit-record-heading"><div><span className="spirit-tag">{labels[taskStatus(task)] ?? taskStatus(task)}</span><h2>{task.title}</h2></div>
-              <div className="spirit-actions"><button disabled={busy} onClick={() => void open(task.sessionId)}>查看执行会话 <SessionArrow /></button>
-                {!task.ended && <button disabled={busy} className="spirit-danger" onClick={() => void act(`stop:${task.id}`, () => request('stop', { id: task.id }, life.current?.signal), '这件事的状态已同步。')}>停止这件事</button>}</div></div>
-              {task.attention && <section className="spirit-attention"><h3>等待你的决定</h3><p className="spirit-prose">{task.attention.question}</p><button disabled={busy} onClick={() => void open(state.mainId)}>回到对话</button></section>}
-              {task.assignments.at(-1)?.report && <section className="spirit-section"><h3>最近进展</h3><p className="spirit-prose">{task.assignments.at(-1)!.report!.summary}</p></section>}
-              <section className="spirit-section"><h3>这件事的来由</h3>
-                {task.experience?.source && <p className="spirit-muted">{task.experience.source.kind === 'self' ? '精神主动发起' : '来自本人请求'}</p>}
-                <p className="spirit-prose">{task.mandate?.scope || '尚未记录。'}</p>
-                {task.experience?.source?.kind === 'self' && <p className="spirit-prose">发起原因：{task.experience.source.reason}</p>}
-              </section>
-              {task.experience?.result && <section className="spirit-section"><h3>留下的成果</h3><p className="spirit-prose">{task.experience.result.text}</p>{task.experience.result.limits && <p className="spirit-muted spirit-prose">尚有限制：{task.experience.result.limits}</p>}</section>}
-              <History experience={task.experience} />
-            </div></div>)}
-        {tab === 'memory' && <Memories state={state} busy={busy || !!readError} decide={decide} open={open}
-          showTask={id => { setSelected(id); setTab('tasks') }} />}
-        {tab === 'changes' && <section className="spirit-section"><h2>自身改动</h2><p className="spirit-muted">查看对自身或宿主所作改动的理由、结果与相关会话。</p>
-          {!state.changes?.length && <div className="spirit-empty-inline">{state.changes ? '尚无自身改动记录。' : '自身改动记录尚未同步。'}</div>}
-          {state.changes?.map(item => <article className="spirit-record" key={item.id}><div className="spirit-record-heading"><h3>{item.summary}</h3>{item.status && <span className="spirit-tag">{changeStates[item.status] ?? labels[item.status] ?? item.status}</span>}</div>
-            {item.reason && <p className="spirit-prose">改动原因：{item.reason}</p>}<Activation change={item} receipts={state.activation?.receipts} />
-            <div className="spirit-record-meta"><time dateTime={item.at}>{dateLabel(item.at)}</time>
-              {item.sessionId && <button className="spirit-link" disabled={busy} onClick={() => void open(item.sessionId!)}>查看相关会话</button>}</div></article>)}
-        </section>}
-      </div>
-      <footer className="spirit-footer"><small>{updatedAt ? `最近读取：${dateLabel(updatedAt)}` : ''}</small><button disabled={reloading || busy} onClick={() => void retry()}>{reloading ? '正在刷新…' : '刷新状态'}</button></footer>
+      <ActivityBoard key={JSON.stringify([state.reading,state.mainId])} expired={clearReading} location={location} state={state}
+        read={readMotion} atlas={readAtlas} busy={busy} open={open} feedback={actionError || readError || (localAction ? '正在处理…' : recordNotice)}
+        clearFeedback={()=>setRecordNotice('')}
+        original={(target,follow) => <OriginalRecord state={state} target={target} follow={follow} busy={busy || !!readError}
+          open={open} decide={decide} stop={id => void act(`stop:${id}`, () => request('stop', { id }, life.current?.signal), '这件事的状态已同步。')} />}
+        refresh={
+            <button className="sp-map-refresh" disabled={reloading || busy} onClick={() => void retry()}
+              title={updatedAt ? '最近读取 ' + dateLabel(updatedAt) : undefined} aria-label={reloading ? '正在刷新…' : '刷新状态'}>
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
+            </button>
+        } />
     </>}
   </div></div>
 }
@@ -704,8 +697,8 @@ function SpiritOverlay({ ctx, useWorkspaces }: SpiritOverlayProps) {
   ].join(',')
   return <>
     {hidden && <style>{`${hidden}{display:none!important}`}</style>}
-    <SpiritWindow hideLauncher={hideLauncher}
-      renderManagement={openNative => <Panel embedded openSession={openNative} />}
+    <SpiritWindow retainReading hideLauncher={hideLauncher}
+      renderManagement={(openNative,location) => <Panel embedded location={location} openSession={openNative} />}
       renderModels={() => <SpiritModels ctx={ctx} />}
       saveBreezeKey={credentials?.set ? saveBreezeKey : undefined}
       renderNativeInteractions={(sessionId, onPendingChange) =>

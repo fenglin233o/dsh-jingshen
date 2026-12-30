@@ -1,14 +1,15 @@
 import type { OwnerRequest } from './web-access.ts'
 import { once } from 'node:events'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { MAX_WAV_BYTES, PLAY_RATE, VOICE_PATH, type VoiceEvent } from './voice-protocol.ts'
+import { MAX_WAV_BYTES, PLAY_RATE, VOICE_PATH, pictureReports, type VoiceEvent } from './voice-protocol.ts'
 import type { VoiceService } from './voice-service.ts'
 
 // The browser loads this as an AudioWorklet after an explicit microphone
 // action. Forward mono blocks without copying them on the main thread.
 const worklet = `class SpiritMic extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super()
+    this.timed = options?.processorOptions?.timed === true
     this.window = new Float32Array(Math.round(sampleRate * 0.02))
     this.offset = 0
   }
@@ -22,7 +23,8 @@ const worklet = `class SpiritMic extends AudioWorkletProcessor {
       this.offset += count
       start += count
       if (this.offset === this.window.length) {
-        this.port.postMessage(this.window, [this.window.buffer])
+        const frame = this.timed ? { pcm: this.window, end: currentTime + start / sampleRate } : this.window
+        this.port.postMessage(frame, [this.window.buffer])
         this.window = new Float32Array(Math.round(sampleRate * 0.02))
         this.offset = 0
       }
@@ -105,7 +107,8 @@ export async function handleVoiceHttp(voice: VoiceService, req: IncomingMessage,
       const id = key(url, 'call'), requestId = key(url, 'request')
       const audio = await readAudio(req)
       if (!access.current()) return true
-      json(res, 200, await voice.input(id, requestId, audio, signal, key(url, 'grant')))
+      const report = pictureReports.find(value => value === req.headers['x-spirit-picture'])
+      json(res, 200, await voice.input(id, requestId, audio, signal, key(url, 'grant'), report))
     } else if (action === 'GET speech') {
       const stream = voice.speech(key(url, 'call'), key(url, 'message'), signal)
       for await (const chunk of stream) {

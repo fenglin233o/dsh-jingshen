@@ -24,7 +24,10 @@ export async function createSpeechDetector(): Promise<SpeechDetector> {
   modulePromise ??= import(script.href).then(module => module.default({
     locateFile: (file: string) => new URL(file, script).href,
   }) as Promise<VadModule>).catch(error => { modulePromise = undefined; throw error })
-  const wasm = await modulePromise
+  return speechDetector(await modulePromise)
+}
+
+export function speechDetector(wasm: VadModule): SpeechDetector {
   const instance = wasm._fvad_new()
   const count = 320
   const address = wasm._malloc(count * 2)

@@ -52,6 +52,20 @@ export async function verifyPracticeMemory({ mainId, child, names, plan, file, c
   const positive = await probe('volume-a', '开放卷', 'met', child)
   await probe('volume-c', '待核卷', 'unknown')
   assert.equal((await meaning(claim.id)).cases.length, 1)
+  const graph = async () => {
+    if (process.env.SPIRIT_MAP_CHECK !== '1') return
+    const { activityMap } = await import('../src/activity-map.ts')
+    const state = await request('/state', undefined, false)
+    const pages = []
+    let cursor
+    do {
+      const page = await request('/motion'+(cursor?'?cursor='+cursor:''), undefined, false)
+      pages.push(page)
+      cursor=page.next
+    } while(cursor)
+    return activityMap(state,pages)
+  }
+  const beforeGraph = await graph()
   const negative = await probe('volume-b', '缩微卷', 'counter')
   const restricted = await meaning(claim.id)
   assert.deepEqual(restricted.cases, [
@@ -61,6 +75,24 @@ export async function verifyPracticeMemory({ mainId, child, names, plan, file, c
   assert(!restricted.usable && !restricted.ownerConfirmed && restricted.external && restricted.source === 'model')
   assert(!('statement' in restricted))
   assert.equal((await meaning(catalog.id)).statement, catalog.statement)
+  if(beforeGraph) {
+    const after=await graph()
+    const why=(m,k)=>m.inputs.get(k)?.map(e=>e.why)??[]
+    const key='memory:'+claim.id, used='memory:'+quote.id
+    assert(!why(beforeGraph,key).includes('检验反例'))
+    assert(why(beforeGraph,key).includes('检验支持'))
+    assert(why(after,key).includes('检验反例'))
+    assert(!why(after,used).includes('检验反例'))
+    assert(why(beforeGraph,used).includes('依据') && why(after,used).includes('原有依据'))
+    const from=(k,why)=>after.inputs.get(k)?.find(e=>e.why===why)?.from
+    const material=from(key,'检验反例')
+    assert.equal(material,'material:'+negative)
+    const run=from(material,'实践产出')
+    assert(run && from(run,'依此实践')==='memory:'+investigation.memoryId)
+    const describe=g=>({points:g.points.length,subject:why(g,key),dependent:why(g,used),state:g.byKey.get(used).status})
+    evidence('Live owner /state + all /motion pages. A method produces a counterexample to the first judgment. Restriction propagates once',
+      {before:describe(beforeGraph),after:describe(after),verified:['依此实践','实践产出','检验反例','原有依据']})
+  }
   const checkScope = async sessionId => {
     const universal = await meaning(quote.id, undefined, sessionId)
     assert(!universal.usable && !('statement' in universal))
@@ -115,6 +147,13 @@ export async function verifyPracticeMemory({ mainId, child, names, plan, file, c
   assert(!unresolved.usable && unresolved.cases.find(c => c.condition === '开放卷').outcome === 'conflict')
   assert(!(await meaning(quote.id, '开放卷')).usable)
   assert((await meaning(narrower.id)).usable)
+  if(beforeGraph) {
+    const conflict=await graph()
+    const items=conflict.inputs.get('memory:'+claim.id)
+    assert(items.some(r=>r.why==='检验有分歧'))
+    evidence('Conflicting results for the same condition remain distinct from a confirmed revision',
+      {conflicting:items.filter(r=>r.why==='检验有分歧').length})
+  }
   const original = (await run(mainId, 'jingshen_read', { action: 'memories', memoryId: claim.id })).result.memory
   assert.equal(original.statement, claim.statement)
   assert.equal(original.ownerConfirmed, false)

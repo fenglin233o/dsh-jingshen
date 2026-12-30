@@ -358,3 +358,34 @@ it('先收到回应后才完成原文读取时补齐回应，保持新消息游�
   expect(element.querySelector('[data-message-id="2"] [data-by=spirit]')?.textContent).toBe('精神 ❤️')
   expect(fetch.mock.calls.at(-1)?.[0]).toContain('after=46&limit=50&reactionsAfter=0')
 })
+
+it('retains only the reading location across a brief overlay replacement for the same owner', async()=>{
+  vi.useFakeTimers()
+  let owner=id
+  vi.stubGlobal('fetch',vi.fn(async()=>response({...page([]),mainId:owner})))
+  const renderManagement:SpiritWindowProps['renderManagement']=(_open,where)=>
+    <button aria-label="切换" onClick={()=>{where.activity={selected:'m1',whole:false}}}>{where.activity?.selected || 'first'}</button>
+  const open=()=>mount({retainReading:true,renderManagement})
+  const drop=async()=>{await act(async()=>roots.pop()!.unmount())}
+  const first=await open()
+  await first.click('打开精神通讯')
+  await first.click('管理精神'); await first.click('切换')
+  await drop()
+  await act(async()=>{await vi.advanceTimersByTimeAsync(64)})
+  const restored=await open()
+  expect(restored.element.querySelector('.jingshen-management')?.textContent).toContain('m1')
+  await restored.click('缩小窗口')
+  await drop()
+  const closed=await open()
+  expect(closed.element.querySelector('.jingshen-window')?.hasAttribute('hidden')).toBe(true)
+  await closed.click('打开精神通讯'); await closed.click('管理精神')
+  expect(closed.element.querySelector('.jingshen-management')?.textContent).toBe('first')
+  await drop()
+  owner='different'
+  const changed=await open()
+  expect(changed.element.querySelector('.jingshen-window')?.hasAttribute('hidden')).toBe(true)
+  await changed.click('打开精神通讯'); await drop()
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1900)})
+  const expired=await open()
+  expect(expired.element.querySelector('.jingshen-window')?.hasAttribute('hidden')).toBe(true)
+})

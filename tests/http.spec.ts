@@ -64,6 +64,26 @@ async function fixture() {
 }
 
 describe('actual local HTTP owner controls', () => {
+  it('guards read-only history with the existing owner and origin checks and never caches it', async()=>{
+    const f=await fixture()
+    f.runtime.motion=vi.fn(async(cursor,_signal,since)=>({cursor,since}))
+    for (const headers of [{'x-personal-spirit':undefined},{origin:'https://unrelated.example'}]) {
+      expect((await f.send('/motion',{headers})).status).toBe(403)
+    }
+    expect((await f.send('/motion',{method:'POST'})).status).toBe(404)
+    expect(f.runtime.motion).not.toHaveBeenCalled()
+    const page=await f.send('/motion?cursor=1.5&since=1.2.3.4.5.6.7.8')
+    expect(page.json).toEqual({cursor:'1.5',since:'1.2.3.4.5.6.7.8'})
+    expect(page.headers['cache-control']).toBe('no-store')
+    const reading = String(page.headers['x-spirit-reading'])
+    expect(reading).toBeTruthy()
+    expect((await f.send('/state')).headers['x-spirit-reading']).toBe(reading)
+    f.login.signal = new AbortController().signal
+    expect((await f.send('/motion',{headers:{'x-spirit-reading':reading}})).status).toBe(409)
+    expect(f.runtime.motion).toHaveBeenCalledTimes(1)
+    expect((await f.send('/state')).headers['x-spirit-reading']).not.toBe(reading)
+  })
+
   it('serves persisted state and export, and sends a validated permission choice to the runtime callback', async () => {
     const f = await fixture(), current = await f.send('/state')
     expect(current.status).toBe(200); expect(current.json.control.mode).toBe('ask')

@@ -1,12 +1,21 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Panel } from '../src/client.tsx'
+import type { PanelLocation } from '../src/panel-state.ts'
 
 const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
 globals.IS_REACT_ACT_ENVIRONMENT = true
 const roots: Root[] = []
+// jsdom does not implement modal activation. Browser tests cover native focus trapping.
+beforeEach(({onTestFinished})=>{
+  for(const [method,opened] of [['showModal',true],['close',false]] as const){
+    if(typeof HTMLDialogElement.prototype[method]==='function')continue
+    Object.defineProperty(HTMLDialogElement.prototype,method,{configurable:true,value(this:HTMLDialogElement){this.open=opened}})
+    onTestFinished(()=>{Reflect.deleteProperty(HTMLDialogElement.prototype,method)})
+  }
+})
 afterEach(async () => {
   await act(async () => { roots.splice(0).forEach(root => root.unmount()) })
   vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.replaceChildren()
@@ -31,8 +40,19 @@ async function mount(open = vi.fn(async (_id: string) => {})) {
     if (!found) throw new Error(`没有找到按钮：${label}`)
     return found
   }
-  const tab = (label: string) => [...node.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(item => item.textContent?.startsWith(label))!
-  return { node, root, open, button, tab, click: async (label: string) => { await act(async () => { button(label).click() }) } }
+  const click = async (label:string) => { await act(async () => { button(label).click() }) }
+  const history = async () => {await act(async()=>{node.querySelector<HTMLButtonElement>('.sp-count')!.click()})}
+  const inspect=async (kind:string, text='', original?:string) => {
+    await history()
+    if(text) await replaceText(node.querySelector<HTMLInputElement>('input[type=search]')!,text)
+    const entry=node.querySelector<HTMLButtonElement>('.sp-jump[data-kind="'+kind+'"]')
+    expect(entry,'expected a matching '+kind+' record').not.toBeNull()
+    await act(async()=>{entry!.click()})
+    await click('查看依据')
+    if(original) await click(original)
+  }
+  const memory=(text='')=>inspect('memory',text,'查看记忆依据')
+  return { node, root, open, button, click, history, inspect, memory }
 }
 
 it('权限是明确提交的宿主动作，只在服务器确认后显示生效', async () => {
@@ -163,8 +183,15 @@ it('自身改动显示匹配的最新真实加载回执，不被文件记录中�
       { ...receipt('r4', 'c', 'failed', later), error: '启动检查未通过' }, receipt('r3', 'c', 'runtime-loaded'), receipt('r5', 'unrelated', 'runtime-loaded')] },
   })))
   const view = await mount()
-  await act(async () => { view.tab('自身改动').click() })
-  const cards = [...view.node.querySelectorAll('article')]
+  const cards=[]
+  for(const id of ['a','b','c','d','e']){
+    await view.inspect('change','改动 '+id,'查看加载回执')
+    const card=view.node.querySelector('.sp-original article')!
+    expect(card.textContent).toContain('改动 '+id)
+    expect(card.textContent).not.toContain('pending')
+    cards.push(card)
+    await view.click('关闭')
+  }
   expect(cards[0]?.textContent).toContain('文件已应用')
   expect(cards[0]?.textContent).toContain('运行版本已加载')
   expect(cards[1]?.textContent).toContain('需要重新启动')
@@ -174,10 +201,9 @@ it('自身改动显示匹配的最新真实加载回执，不被文件记录中�
   expect(cards[3]?.textContent).toContain('文件已回退')
   expect(cards[4]?.textContent).toContain('尚无加载回执')
   expect(cards[4]?.textContent).not.toContain('运行版本已加载')
-  expect(view.node.querySelector('[role="tabpanel"]')?.textContent).not.toContain('pending')
 })
 
-it('活动解释缘由和待决定事项，会话显示实际模型；标签页支持键盘', async () => {
+it('同一空间从历史到原始依据和会话资料，无 WebGL 时仍可查阅和返回', async () => {
   const state = { ...base(),
     intentions: [{ id: 'intent-1', title: '整理散落的研究资料', reason: '三个会话反复提到同一个问题', state: 'blocked', question: '是否纳入旧笔记？', sessionId: 'research' }],
     activity: [{ id: 'activity-1', at: '2026-11-15T08:00:00Z', kind: 'notice', summary: '正在核对来源', reason: '资料有相互冲突的说法', sessionId: 'research' }],
@@ -185,22 +211,30 @@ it('活动解释缘由和待决定事项，会话显示实际模型；标签页�
   }
   vi.stubGlobal('fetch', vi.fn(async () => response(state)))
   const view = await mount()
-  expect(view.node.textContent).toContain('三个会话反复提到同一个问题')
-  expect(view.node.textContent).toContain('等待你的决定')
-  expect(view.node.textContent).toContain('是否纳入旧笔记？')
-  expect(view.node.textContent).toContain('资料有相互冲突的说法')
-  await view.click('进入相关会话')
+  const board=view.node.querySelector('.sp-board')!
+  expect(view.node.querySelector('[role=tablist],[role=tab],[role=tabpanel]')).toBeNull()
+  expect(board.querySelector('.sp-alternate')).not.toBeNull()
+  await view.inspect('intent','是否纳入旧笔记')
+  expect(board.textContent).toContain('三个会话反复提到同一个问题')
+  expect(board.textContent).toContain('等待你的决定')
+  expect(board.textContent).toContain('是否纳入旧笔记？')
+  await view.click('进入相关会话 ↗')
   expect(view.open).toHaveBeenCalledWith('research')
-  await act(async () => { view.tab('活动').focus(); view.tab('活动').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })) })
-  expect(view.tab('会话').getAttribute('aria-selected')).toBe('true')
-  expect(document.activeElement).toBe(view.tab('会话'))
-  expect(view.node.querySelector('[role="tabpanel"]')?.getAttribute('aria-labelledby')).toBe(view.tab('会话').id)
-  expect(view.node.textContent).toContain('configured-model')
-  expect(view.node.textContent).toContain('high')
+  await view.click('关闭')
+  await view.inspect('log','资料有相互冲突')
+  expect(board.textContent).toContain('资料有相互冲突的说法')
+  await view.click('关闭')
+  await view.inspect('session','configured-model','查看会话资料')
+  expect(board.querySelector('.sp-original')?.textContent).toContain('configured-model')
+  expect(board.querySelector('.sp-original')?.textContent).toContain('high')
+  expect(document.activeElement).toBe(board.querySelector('h2'))
   await view.click('打开会话')
   expect(view.open).toHaveBeenLastCalledWith('research')
-  await act(async () => { view.tab('会话').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })) })
-  expect(view.tab('自身改动').getAttribute('aria-selected')).toBe('true')
+  await view.click('返回')
+  expect(board.querySelector('.sp-evidence h3')?.textContent).toBe('资料核对')
+  await view.click('关闭')
+  expect(view.node.querySelector('.sp-board')).toBe(board)
+  expect(board.querySelector('.sp-center')?.getAttribute('data-key')).toBe('session:research')
 })
 
 it('自主记忆保留来源和限度，待接纳记忆只在本人操作后确认；内容以文本呈现', async () => {
@@ -214,7 +248,7 @@ it('自主记忆保留来源和限度，待接纳记忆只在本人操作后确�
     return response({ ...base(), memories: [memory] })
   }))
   const view = await mount()
-  await act(async () => { view.tab('记忆').click() })
+  await view.memory('还没有跨项目验证')
   expect(view.node.textContent).toContain('自主保留'); expect(view.node.querySelector('script')).toBeNull()
   expect(view.node.textContent).toContain('本次测试支持这一方法'); expect(view.node.textContent).toContain('还没有跨项目验证')
   await view.click('接纳')
@@ -245,8 +279,8 @@ it('接纳、可用性和相抵的结果分别呈现，可以沿依据往返，�
   ]
   vi.stubGlobal('fetch', vi.fn(async () => response({ ...base(), memories })))
   const view = await mount()
-  await act(async () => { view.tab('记忆').click() })
-  expect(view.tab('记忆').textContent).toBe('记忆1')
+  await view.memory('只查看目录')
+  expect(view.node.querySelector('.sp-original')).toBeTruthy()
   expect(view.node.textContent).not.toContain('不应重显的材料')
   await view.click('目录时效 · 本人已确认')
   expect(view.node.querySelectorAll('article')).toHaveLength(1)
@@ -257,10 +291,11 @@ it('接纳、可用性和相抵的结果分别呈现，可以沿依据往返，�
   expect([...view.node.querySelectorAll('.spirit-memory-cases strong')].map(el => el.textContent)).toEqual(['符合判据','出现反例','结果相抵'])
   await view.click('检查方法 · 自主保留')
   expect(view.node.textContent).toContain('已失效的依据')
-  await view.click('返回记忆列表')
+  await view.click('关闭')
+  await view.history()
   await replaceText(view.node.querySelector<HTMLInputElement>('input[type=search]')!, '离线')
-  expect(view.node.querySelectorAll('article')).toHaveLength(1)
-  expect(view.node.textContent).toContain('目录时效')
+  expect(view.node.querySelectorAll('.sp-jump')).toHaveLength(1)
+  expect(view.node.querySelector('.sp-jump')?.textContent).toContain('目录时效')
 })
 
 it('纠正须提交本人写下的内容，已接纳条目可以撤回，遗忘前能取消', async () => {
@@ -281,7 +316,7 @@ it('纠正须提交本人写下的内容，已接纳条目可以撤回，遗忘�
     return response({ ...base(), memories })
   }))
   const view = await mount()
-  await act(async () => { view.tab('记忆').click() })
+  await view.memory('原判断')
   await view.click('纠正')
   const fields = view.node.querySelectorAll('textarea')
   await replaceText(fields[0]!, '  ')
@@ -292,6 +327,8 @@ it('纠正须提交本人写下的内容，已接纳条目可以撤回，遗忘�
   await view.click('确认纠正')
   expect(submitted).toEqual([{ action: 'correct', id: source.id,
     correction: { statement: owner.statement, reason: owner.provenance.reason } }])
+  expect(view.node.querySelector('.sp-original')?.textContent).toContain('已修订')
+  await view.click('查看后续版本 · 目录')
   expect(view.node.textContent).toContain('本人纠正')
   expect(view.node.textContent).toContain('修订前的记录')
   await view.click('遗忘此条')
@@ -300,12 +337,14 @@ it('纠正须提交本人写下的内容，已接纳条目可以撤回，遗忘�
   expect(submitted).toHaveLength(1)
   await view.click('撤回此条')
   expect(submitted.at(-1)).toEqual({ action: 'reject', id: owner.id })
-  expect(view.tab('记忆').textContent).toBe('记忆0')
+  expect(view.node.querySelector('.sp-original')?.textContent).toContain('未接纳')
   await view.click('遗忘此条')
   await view.click('确认遗忘')
   expect(submitted.at(-1)).toEqual({ action: 'forget', id: owner.id })
   expect(view.node.textContent).not.toContain(owner.statement)
-  expect(view.node.textContent).toContain(source.statement)
+  expect(view.node.querySelector('.sp-original')?.textContent).toContain('这条记忆已不可用')
+  await view.click('返回')
+  expect(view.node.querySelector('.sp-original')?.textContent).toContain(source.statement)
 })
 
 it('轮询保留未交的纠正草稿，实际前提改变时阻止用旧画面提交', async () => {
@@ -314,7 +353,7 @@ it('轮询保留未交的纠正草稿，实际前提改变时阻止用旧画面�
   const fetcher = vi.fn(async (_url: string) => response({ ...base(), memories: [memory] }))
   vi.stubGlobal('fetch', fetcher)
   const view = await mount()
-  await act(async () => { view.tab('记忆').click() })
+  await view.memory('原判断')
   await view.click('纠正')
   const draft = view.node.querySelector('textarea')!
   await replaceText(draft, '更新后的判断')
@@ -338,7 +377,7 @@ it('读取失败可重试，不会一直假装正在加载；恢复后进入已�
   expect(view.node.textContent).not.toContain('正在读取精神的状态与记录')
   await view.click('重试')
   expect(view.node.querySelector('[role="alert"]')).toBeNull()
-  expect(view.node.textContent).toContain('目前没有记录中的主动意图')
+  expect(view.node.textContent).toContain('还没有活动记录')
   await view.click('与精神对话')
   expect(view.open).toHaveBeenCalledWith('owner-session')
 })
@@ -386,7 +425,7 @@ it('事情保留原有经验历史并能停止具体任务，没有预定阶段�
   })
   vi.stubGlobal('fetch', fetcher)
   const view = await mount()
-  await act(async () => { view.tab('事情').click() })
+  await view.inspect('task','事情','查看事情')
   expect(view.node.textContent).toContain('精神主动发起')
   expect(view.node.textContent).toContain('两份引用不一致')
   const history = view.node.querySelector<HTMLDetailsElement>('.spirit-history')!
@@ -415,19 +454,61 @@ it('reuses only an exact history version, paginates, and still refreshes live pe
     }
   }))
   const view = await mount()
-  await act(async () => { view.tab('记忆').click() })
-  expect(view.node.textContent).not.toContain('说明〈40〉')
-  await view.click('查看更多当前记忆（余 1 条）')
+  await view.history()
+  expect(view.node.querySelectorAll('.sp-jump')).toHaveLength(30)
+  await view.click('继续查看 · 余 11 条')
+  expect(view.node.querySelectorAll('.sp-jump')).toHaveLength(41)
   expect(view.node.textContent).toContain('说明〈40〉')
   const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(5000) })
   await poll()
   expect(view.node.textContent).toContain('说明〈40〉')
-  await act(async () => { view.tab('活动').click() })
+  await view.click('关闭')
   expect(view.node.querySelector('.spirit-permission-status')?.textContent).toBe('完全访问 · 已生效')
   await poll()
   expect(view.node.textContent).toContain('面板状态不完整')
   await poll()
   expect(received).toEqual([null, 'one', 'one', 'one'])
-  await act(async () => { view.tab('记忆').click() })
+  await view.history()
   expect(view.node.textContent).not.toContain('说明〈40〉')
+})
+
+it('supplements history over multiple owner pages, handles read failures and retries without a fabricated past', async()=>{
+  const empty={intents:[],outlooks:[],observations:[],materials:[],runs:[],exchanges:[],files:[],activity:[]}
+  let first=true
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+    if(url.endsWith('/state'))return response({...base(),motionVersion:'0.2.0.0.0.0.0.0'})
+    expect(new Headers(init.headers).get('x-personal-spirit')).toBe('1')
+    if(first){first=false;return response({error:'unavailable'},false)}
+    if(url.endsWith('/motion'))return response({...empty,outlooks:[{revision:2,outlook:'后来',reason:'依据'}],next:'1.2'})
+    return response({...empty,outlooks:[{revision:1,outlook:'起初',reason:'观察'}]})
+  }))
+  const view=await mount()
+  expect(view.node.querySelectorAll('.sp-vertex')).toHaveLength(0)
+  await view.click('部分历史未读到，点此重试')
+  expect(view.node.querySelectorAll('.sp-vertex')).toHaveLength(2)
+  expect(view.node.querySelector('.sp-space')?.getAttribute('data-links')).toBe('1')
+})
+it('resolves recent search matches again on a brief remount without saving search text or carrying results across login',async()=>{
+  const location:PanelLocation={}
+  let scope='first'
+  const activity=Array.from({length:80},(_,i)=>({id:String(i),summary:i===78?'唯一旧日志':'其他日志',at:'2000-02-01'}))
+  vi.stubGlobal('fetch',vi.fn(async()=>({...response({...base(),activity}),headers:new Headers({'x-spirit-reading':scope})})))
+  const node=document.createElement('div')
+  document.body.append(node)
+  const root=createRoot(node)
+  roots.push(root)
+  const render=async(key:number)=>act(async()=>{root.render(<Panel key={key} location={location} openSession={async()=>{}}/>)})
+  await render(1)
+  await act(async()=>node.querySelector<HTMLButtonElement>('.sp-count')!.click())
+  await replaceText(node.querySelector<HTMLInputElement>('input[type=search]')!,'唯一旧')
+  expect(location.activity?.index?.matches).toEqual(['log:78'])
+  expect(JSON.stringify(location)).not.toContain('唯一旧')
+  await render(2)
+  expect(node.querySelectorAll('.sp-jump')).toHaveLength(1)
+  expect(node.querySelector('.sp-jump')?.textContent).toContain('唯一旧日志')
+  expect(node.querySelector<HTMLInputElement>('input[type=search]')!.value).toBe('')
+  scope='second'
+  await render(3)
+  expect(node.querySelector('.sp-sheet[open]')).toBeNull()
+  expect(location.activity?.index).toBeUndefined()
 })

@@ -7,6 +7,7 @@ assert(process.env.SPIRIT_TEST_WIRE && process.env.DSH_HOME && process.env.SPIRI
 const file = process.env.SPIRIT_TEST_WIRE
 const record = (kind, fields = {}) => appendFileSync(file, JSON.stringify({ kind, ...fields }) + '\n')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const heldAudio = new Set()
 const original = globalThis.fetch
 const words = ['你好，你听得见我吗？','Wait a moment. I have another question.', '帮我 check the calendar 然后告诉我几点']
 const replies = ['我们先把手上的资料放在一起。','先写下今天最重要的一件事。','听得见，我在这里。','Tell me your other question.', '我会 check the calendar，然后告诉你时间。']
@@ -62,7 +63,14 @@ globalThis.fetch = async (input, init) => {
       assert(pcm.byteLength > 1000 && pcm.byteLength % 2 === 0)
       record('astra-pcm',{ bytes: pcm.length, sha256: sha(pcm) })
       if (existsSync(file + '.hold')) return new Promise((_, reject) => {
-        req.signal.addEventListener('abort', () => { record('aborted'); reject(req.signal.reason) }, { once: true })
+        heldAudio.add(req)
+        const cancel = () => {
+          heldAudio.delete(req)
+          record('aborted')
+          reject(req.signal.reason)
+        }
+        if (req.signal.aborted) cancel()
+        else req.signal.addEventListener('abort', cancel, { once: true })
       })
       return Response.json({ model: body.model, status: 'completed',
         output: [output(JSON.stringify({ text: words[reads++] ?? '', sound: '合成测试提示音' }))] })

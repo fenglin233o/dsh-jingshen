@@ -338,7 +338,7 @@ export class HarnessBridge {
           continue
         }
         if (source.kind === 'runtime-context' || source.kind === 'model-selection'
-          || (source.kind === 'spirit-dialog' || source.kind === 'spirit-mediation') && source.form === 'notice'
+          || (source.kind === 'spirit-dialog' || source.kind === 'spirit-mediation' || source.kind === 'spirit-pursuit') && source.form === 'notice'
           || source.kind === 'agent-instructions' && source.form === 'instructions'
           || source.kind === 'time-context' && source.form === 'snapshot'
           || source.kind === 'skill-catalog' && source.form === 'catalog') continue

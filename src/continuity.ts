@@ -132,6 +132,15 @@ export class Continuity {
       ON CONFLICT(session_id,start_seq) DO UPDATE SET through_seq=max(through_seq,excluded.through_seq) WHERE finished=0`)
       .run(reference.sessionId, reference.startSeq, turn, reference.throughSeq)
   }
+  // A receipt can be attributed to a turn only inside its recorded bounds.
+  // The two primary-key seeks stay bounded even with a long chat history.
+  turnContaining(sessionId: string, turn: number, seq: number): number | undefined {
+    for (const table of ['spirit_exchange', 'spirit_action_turn']) {
+      const row = this.store.db.prepare(`SELECT start_seq,through_seq,turn FROM ${table}
+        WHERE session_id=? AND start_seq<=? ORDER BY start_seq DESC LIMIT 1`).get(sessionId, seq)
+      if (row && row.turn === turn && Number(row.through_seq) >= seq) return Number(row.start_seq)
+    }
+  }
   throughSeq(sessionId: string, startSeq: number): number | undefined {
     const exchange = this.store.db.prepare('SELECT through_seq FROM spirit_exchange WHERE session_id=? AND start_seq=?').get(sessionId, startSeq)
     const action = this.store.db.prepare('SELECT through_seq FROM spirit_action_turn WHERE session_id=? AND start_seq=?').get(sessionId, startSeq)

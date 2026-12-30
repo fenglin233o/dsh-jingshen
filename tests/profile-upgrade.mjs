@@ -65,7 +65,7 @@ export function isolatedProfile(root) {
   }
 
   let main
-  async function boot(phase, runtime, check, expectedVersion = '0.5.4') {
+  async function boot(phase, runtime, check, expectedVersion = '0.5.5') {
     const upgraded = version(runtime) === '0.4.0-rc.1'
     const manifest = json(join(plugin, 'package.json'))
     assert.equal(manifest.version, expectedVersion)
@@ -112,7 +112,7 @@ export function isolatedProfile(root) {
       assert([401, 403].includes(noLogin.status), 'A fresh, unauthenticated client must not read the panel')
       await noLogin.body?.cancel()
       assert.deepEqual((await fixture('/ready')).providers.map(p => p.id), ['spirit-fixture'])
-      if (manifest.version === '0.5.4') {
+      if (['0.5.4', '0.5.5'].includes(manifest.version)) {
         assert.equal(initial.runtime.version, manifest.version)
         assert.equal(initial.runtime.runtimeHash, hash(join(plugin, 'lib/index.js')))
         assert.equal(initial.experimentalWorkContext?.enabled ?? false, phase !== 'off')
@@ -165,7 +165,7 @@ async function upgrade() {
   assert(root && !existsSync(root), 'Supply old and new CLI roots, each tarball and a fresh, disposable test directory')
   const sameHost = version(base) === '0.4.0-rc.1'
   const sourceVersion = sameHost ? '0.5.2' : '0.5.1'
-  const targetVersion = sameHost ? '0.5.4' : '0.5.2'
+  const targetVersion = sameHost ? '0.5.5' : '0.5.2'
   if (!sameHost) assert.equal(version(base), '0.3.0-rc.5')
   assert.equal(version(target), '0.4.0-rc.1')
   assert.equal(hash(oldTgz), sameHost ? '4f356cb5f980ec887a7ff178a81e1e17a980e6086bd0c132d0d30b206793708d' : 'ac4e3e51fce7dc40e4f9cd0368681d9c5c78302e1c0a824a1fc96e735e72bd9d')

@@ -120,7 +120,7 @@ function closedSpan(events: readonly SessionEvent[], hasCurrentClock: boolean) {
         if (!textOnly(event.data)) return
         if (source.kind === 'user' && !Object.hasOwn(source, 'principal')) owners.push(event.data.id)
         else if (hasCurrentClock && clockSnapshot(event)) clocks.push(event.seq)
-        else if (!('form' in source && ((source.kind === 'spirit-dialog' || source.kind === 'spirit-mediation') && source.form === 'notice'
+        else if (!('form' in source && ((source.kind === 'spirit-dialog' || source.kind === 'spirit-mediation' || source.kind === 'spirit-pursuit') && source.form === 'notice'
           || String(source.kind) === 'runtime-context' && source.form === 'snapshot'))) return
         answered = false
         break

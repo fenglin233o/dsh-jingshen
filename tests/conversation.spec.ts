@@ -219,3 +219,39 @@ describe('精神主聊天', () => {
     expect(chat.presence('stopped', 7, false).expressions).toBeUndefined()
   })
 })
+
+describe('原生交付回执', () => {
+  it('跨页、重启与重复日志仍只关联一次，其他主会话看不到', () => {
+    const {chat,store}=fixture()
+    chat.beginNative(-1)
+    const files=[{path:'/work/a.txt'}]
+    const receipt=event(0, 'deliverables/presented', {turn:1,files})
+    chat.absorbNative([receipt],noReply,true)
+    expect(chat.recentDeliveries()).toEqual([])
+    const restored=new Conversation(store,'main')
+    restored.absorbNative([receipt,event(1,'assistant/message',modelMessage('reply','已整理',1)),
+      event(2,'turn/end',{turn:1,reason:{kind:'completed'}})],()=>({tone:'gentle'}), true)
+    const page=restored.page()
+    expect(page.messages).toHaveLength(1)
+    const id=page.messages[0]!.id
+    expect(restored.presented(id)).toEqual(files)
+    expect(restored.recentDeliveries()).toMatchObject([{messageId:id,names:['a.txt']}])
+    const other = new Conversation(store,'other')
+    expect(other.presented(id)).toEqual([])
+    expect(()=>other.requireMessage(id)).toThrow()
+  })
+
+  it('纯文件完成可以打开，中断未交付不能续挂，不触发多余语音', () => {
+    const {chat}=fixture()
+    const delivered=vi.fn()
+    chat.onDelivered(delivered)
+    chat.beginNative(-1)
+    chat.absorbNative([event(0,'deliverables/presented',{turn:1,files:[{path:'/work/private'}]}),
+      event(1,'turn/end',{turn:1,reason:{kind:'aborted'}}),
+      event(2,'deliverables/presented',{turn:2,files:[{path:'/work/final'}]}),
+      event(3,'turn/end',{turn:2,reason:{kind:'completed'}})],noReply,true)
+    expect(chat.page().messages).toMatchObject([{source:{presentation:true,turn:2}}])
+    expect(chat.recentDeliveries()).toMatchObject([{names:['final']}])
+    expect(delivered).not.toHaveBeenCalled()
+  })
+})

@@ -298,6 +298,11 @@ export class Mediation {
     if (sessionId === this.mainId && step?.turn === turn) step.lastDelivery = text
   }
 
+  withholding(sessionId: string, turn: number) {
+    const step = this.steps.get(sessionId)
+    return step?.turn === turn && step.withholding
+  }
+
   hasContinuation(sessionId: string, turn: number): boolean {
     const step = this.steps.get(sessionId)
     return step?.turn === turn && !!step.continueAfter

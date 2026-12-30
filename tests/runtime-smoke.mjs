@@ -373,7 +373,7 @@ export async function apply(ctx) {
     try {
       const url = new URL(req.url, origin), route = url.pathname.slice('/__spirit-fixture'.length)
       if (measure && req.method === 'POST' && route === '/prefix') return json(res, 200, await measure.control(await readBody(req)))
-      if (['replies', 'work', 'recovery'].includes(probe) && req.method === 'POST' && route === '/reply-plan') {
+      if (['replies', 'work', 'recovery', 'unified'].includes(probe) && req.method === 'POST' && route === '/reply-plan') {
         const { text, script } = await readBody(req)
         assert(typeof text === 'string' && typeof script.id === 'string')
         replyPlans.set(text, { script })
@@ -667,7 +667,7 @@ async function main() {
     cookie = await testLogin(await poll(() => browserUrl, 'Web login'), origin)
     await poll(async () => { const value = await request('/state', undefined, false); return value.mainId && value }, 'Spirit full mount', 45_000)
     const running = await request('/state', undefined, false)
-    if (packageManifest.version === '0.5.4') {
+    if (['0.5.4','0.5.5'].includes(packageManifest.version)) {
       assert.equal(running.runtime.version, packageManifest.version)
       assert.equal(running.experimentalWorkContext?.enabled ?? false, workTrial)
       if (bootNumber === 1) assert.equal(running.runtime.runtimeHash, build.indexSha256)

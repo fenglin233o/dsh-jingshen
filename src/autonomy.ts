@@ -123,6 +123,8 @@ export class Autonomy {
       CREATE TABLE IF NOT EXISTS spirit_autonomy_affair (session_id TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(session_id,id));
       CREATE TABLE IF NOT EXISTS spirit_autonomy_intent (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, state TEXT NOT NULL, value TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS spirit_autonomy_intent_session ON spirit_autonomy_intent(session_id,state);
+      CREATE INDEX IF NOT EXISTS spirit_autonomy_intent_pending ON spirit_autonomy_intent(session_id)
+        WHERE state NOT IN ('done','cancelled');
       CREATE TABLE IF NOT EXISTS spirit_autonomy_intent_history (id TEXT NOT NULL, revision INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(id,revision));
       CREATE TABLE IF NOT EXISTS spirit_autonomy_revisit (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, intent_id TEXT NOT NULL,
         state TEXT NOT NULL, due INTEGER, opportunity_id TEXT, value TEXT NOT NULL);
@@ -156,9 +158,14 @@ export class Autonomy {
     if (!value) throw new Error('意向不存在')
     return value
   }
-  intents(sessionId?: string): Intent[] {
-    const rows = sessionId === undefined ? this.store.db.prepare('SELECT value FROM spirit_autonomy_intent ORDER BY rowid DESC').all()
-      : this.store.db.prepare('SELECT value FROM spirit_autonomy_intent WHERE session_id=? ORDER BY rowid DESC').all(sessionId)
+  intents(sessionId?: string, currentOnly=false): Intent[] {
+    // Even an index-only scan of all closed editions can stall the host
+    // at every panel poll. SQLite maintains the pending subset on writes.
+    // Keep the same eligibility predicate and order for every session.
+    const where=currentOnly?" INDEXED BY spirit_autonomy_intent_pending WHERE state NOT IN ('done','cancelled')":''
+    const session=sessionId===undefined?'':(currentOnly?' AND':' WHERE')+' session_id=?'
+    const rows=this.store.db.prepare('SELECT value FROM spirit_autonomy_intent'+where+session+' ORDER BY rowid DESC')
+      .all(...sessionId===undefined?[]:[sessionId])
     return rows.map(row => parse<Intent>(row)!)
   }
   intentPage({ sessionId, affairId, activeOnly = false, limit = 32, offset = 0 }: {
@@ -281,8 +288,10 @@ export class Autonomy {
       .all(input.opportunityId ?? null, input.opportunityId ?? null, input.sessionId ?? null, input.sessionId ?? null, limit, offset)
     return rows.map(row => parse<Observation>(row)!)
   }
-  snapshot() {
-    return { control: this.getControl(), intents: this.intents(), revisits: this.revisits(),
+  snapshot(currentOnly=false) {
+    // Closed intentions are already in the paged history ledger. The
+    // mounted panel still needs every current question and all live work.
+    return { control: this.getControl(), intents:this.intents(undefined,currentOnly), revisits: this.revisits(),
       opportunities: this.store.db.prepare('SELECT value FROM spirit_autonomy_opportunity ORDER BY rowid DESC').all().map(row => parse<Opportunity>(row)!),
       decisions: this.store.db.prepare('SELECT value FROM spirit_autonomy_decision ORDER BY rowid DESC').all().map(row => parse<Decision>(row)!),
       ...(this.runtimeError ? { error: this.runtimeError } : {}) }
@@ -402,7 +411,7 @@ export class Autonomy {
       this.store.db.prepare('UPDATE spirit_autonomy_control SET value=? WHERE id=1').run(JSON.stringify(control))
       if (mode !== 'active') this.store.db.prepare('DELETE FROM spirit_open_clock').run()
       if (mode === 'stopped') {
-        for (const intent of this.intents()) if (!terminalIntent(intent)) {
+        for (const intent of this.intents(undefined,true)) if (!terminalIntent(intent)) {
           intent.state = 'cancelled'; intent.revision++; intent.reason = explanation; intent.updatedAt = control.updatedAt
           intent.updatedBy = { kind: 'user', reference: `autonomy-control:${control.revision}` }
           this.saveIntent(intent); this.invalidateRevisits(intent, explanation, 'cancelled')
@@ -653,7 +662,7 @@ export class Autonomy {
         this.saveOpportunity(opportunity)
         this.store.db.prepare('INSERT OR IGNORE INTO spirit_autonomy_dispatch VALUES (?,?,?)')
           .run(opportunity.dispatchId, opportunity.id, opportunity.dispatchedAt)
-        const intents = this.intents(opportunity.sessionId).filter(value => this.validIntent(value))
+        const intents = this.intents(opportunity.sessionId,true).filter(value => this.validIntent(value))
         const related = new Set(context.revisits.map(value => value.intentId))
         intents.sort((a, b) => Number(related.has(b.id)) - Number(related.has(a.id)))
         const packet: DeliberationPacket = row.request ? JSON.parse(String(row.request)) as DeliberationPacket : {

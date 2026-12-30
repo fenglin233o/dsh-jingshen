@@ -2,6 +2,7 @@ import { spiritFetch, requestId } from './web-client.ts'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { VisionObservation } from './vision.ts'
 import type { VisionRoute } from './vision-model.ts'
+import type { PictureReport } from './voice-protocol.ts'
 import { cameraLens, captureError, openCamera, otherCamera, stopTracks, type Lens } from './camera-client.ts'
 import { MediaIcon } from './media-icons.tsx'
 import { bindCapturedVideo, type CapturedVideoControls } from './vision-tab.ts'
@@ -15,12 +16,12 @@ type Source = 'camera' | 'screen' | 'video-tab' | 'tab-video' | 'video' | 'video
 type Capability = { route: VisionRoute; registration: string; canRemember: boolean }
 type Poll = { command?: WatchCommand; watching: boolean; wantImage: boolean; reading?: VisionObservation; pending: boolean; archiveError?: boolean }
 type WatchCommand = { id: string; action: 'play' | 'stop'; expires: number; url?: string }
-type Grant = { token: string; deadline: number }
+type Grant = { token: string; deadline: number; serverNow?: number }
 type Speech = { call: string; request: string; grant: string }
 export interface CallPictures {
   scene: number
-  hear(): void
-  submit(speech: Speech, signal: AbortSignal): Promise<void>
+  hear(lagMs?: number): void
+  submit(speech: Speech, signal: AbortSignal): Promise<PictureReport>
   mute(): void
   hangup(): void
 }
@@ -31,8 +32,9 @@ type Capture = {
   timer?: number; deadlineTimer?: number; controller: AbortController; seq: number
   command?: WatchCommand; lastMediaTime?: number; lastCapturedAt?: number
   polling?: boolean; switching?: boolean; deadline: number
-  lastPresented?: number; frameCallback?: number
-  picture?: { capturedAt: number; canvas: HTMLCanvasElement; mediaTime?: number; commandId?: string }
+  now(): number; serverNow?: number; lastPresented?: number; frameCallback?: number; lastDecoded?: number; lastSample?: number
+  failure?: PictureReport
+  picture?: { capturedAt: number; spokenAt?: number; canvas: HTMLCanvasElement; mediaTime?: number; commandId?: string }
 }
 type Props = {
   paused?: boolean
@@ -121,23 +123,35 @@ function jpeg(canvas: HTMLCanvasElement): string {
   return encoded.slice(prefix.length)
 }
 
-function currentFrame(value: Capture, element: HTMLVideoElement) {
+function currentFrame(value: Capture, element: HTMLVideoElement, maxAge = 3000) {
   if (value.switching || value.controller.signal.aborted || element.paused || element.ended ||
-    element.readyState < 2 || !element.videoWidth || !element.videoHeight || value.deadline <= Date.now()) return false
+    element.readyState < 2 || !element.videoWidth || !element.videoHeight || value.deadline <= value.now()) return false
   if (value.stream) {
     const track = value.stream.getVideoTracks()[0]
     if (element.srcObject !== value.stream || !track || track.readyState !== 'live' || track.muted || !track.enabled) return false
-    if (value.frameCallback !== undefined) {
-      if (value.lastPresented === undefined || performance.now() - value.lastPresented > 3000) return false
-    } else if (element.currentTime === value.lastMediaTime && (!value.lastCapturedAt || Date.now() - value.lastCapturedAt > 3000)) return false
+    // Some inline players expose requestVideoFrameCallback but stop invoking it.
+    // A live decoder can still prove progress. Once a frame counter is available
+    // a running playback clock alone must never prolong a frozen image.
+    let frames = 0
+    try {
+      const quality = element.getVideoPlaybackQuality?.()
+      if (quality) frames = Math.max(0, quality.totalVideoFrames - quality.droppedVideoFrames)
+    } catch { /* A live track may lack video file statistics. */ }
+    const progress = frames || (value.lastDecoded === undefined ? element.currentTime : undefined)
+    if (frames) value.lastDecoded = frames
+    if (progress !== undefined && progress !== value.lastSample) {
+      value.lastSample = progress
+      value.lastPresented = performance.now()
+    }
+    if (value.lastPresented === undefined || performance.now() - value.lastPresented > maxAge) return false
   }
-  return !isAuthorizedVideo(value.source) || value.command?.action === 'play' && value.command.expires > Date.now()
+  return !isAuthorizedVideo(value.source) || value.command?.action === 'play' && value.command.expires > value.now()
 }
 
 function stopCapture(value: Capture, element: HTMLVideoElement | null) {
   window.clearInterval(value.timer)
   window.clearTimeout(value.deadlineTimer)
-  if (value.frameCallback !== undefined) element?.cancelVideoFrameCallback(value.frameCallback)
+  if (value.frameCallback !== undefined) element?.cancelVideoFrameCallback?.(value.frameCallback)
   value.picture = undefined
   value.controller.abort()
   stopTracks(value.stream)
@@ -311,9 +325,10 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
   const sample = async (value: Capture, element: HTMLVideoElement, wantImage: boolean, playerTime?: number) => {
     if (capture.current !== value || !currentFrame(value, element)) return
     const mediaTime = element.currentTime
-    if (value.lastMediaTime === mediaTime) return
-    value.lastMediaTime = mediaTime
-    const capturedAt = Date.now()
+    const progress = value.stream ? value.lastPresented : mediaTime
+    if (value.lastMediaTime === progress) return
+    value.lastMediaTime = progress
+    const capturedAt = value.now()
     const observedTime = isAuthorizedVideo(value.source) ? mediaTime : playerTime
     // A small heartbeat proves real progress even when the model is still busy.
     const frame = { token: value.token, seq: ++value.seq, capturedAt, commandId: value.command?.id,
@@ -329,7 +344,7 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
     if (capture.current !== value || value.polling) return
     value.polling = true
     try {
-      if (value.lastCapturedAt && Date.now() - value.lastCapturedAt > 3900) {
+      if (value.lastCapturedAt && value.now() - value.lastCapturedAt > 3900) {
         value.lastCapturedAt = undefined
         setCanSend(false)
         setReading(undefined)
@@ -356,10 +371,10 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
             if (next) await value.tab.control(next.action)
           } else {
             clearPlayer(value, element)
-            if (next?.action === 'play' && next.expires > Date.now()) void playLocalOrRemote(value, element, next)
+            if (next?.action === 'play' && next.expires > value.now()) void playLocalOrRemote(value, element, next)
           }
         }
-        if (value.command?.action === 'play' && value.command.expires <= Date.now()) {
+        if (value.command?.action === 'play' && value.command.expires <= value.now()) {
           if (value.tab) await value.tab.control('stop')
           else clearPlayer(value, element)
           await playbackEnded(value)
@@ -380,35 +395,42 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
     mute() {
       if (capture.current) capture.current.picture = undefined
     },
-    hear() {
+    hear(lagMs) {
       const value = capture.current, element = video.current
       if (!value || !element || !inPhoneRef.current || pausedRef.current || !call.current) return
-      const capturedAt = Date.now()
+      const capturedAt = value.now()
+      if (lagMs !== undefined && lagMs > 250) { value.failure = 'stale'; value.picture = undefined; return }
       if (value.picture && capturedAt - value.picture.capturedAt < 250) return
-      if (!currentFrame(value, element)) { value.picture = undefined; return }
+      if (!currentFrame(value, element, 450)) { value.failure = 'stalled'; value.picture = undefined; return }
       try {
         // Retain just one canvas, never an encoded queue of microphone-time frames.
         const canvas = snapshot(element, 640, value.picture?.canvas)
-        value.picture = { canvas, capturedAt, commandId: value.command?.id,
+        value.failure = undefined
+        value.picture = { canvas, capturedAt, spokenAt: lagMs === undefined ? undefined : capturedAt - lagMs, commandId: value.command?.id,
           mediaTime: isAuthorizedVideo(value.source) ? element.currentTime : undefined }
-      } catch { value.picture = undefined }
+      } catch { value.failure = 'encode'; value.picture = undefined }
     },
     async submit(speech, signal) {
       const value = capture.current, element = video.current
-      if (!value?.picture) return
-      const { canvas, ...time } = value.picture
+      if (!value) return startingCapture.current ? 'starting' : 'off'
+      if (!value.picture) return value.failure ?? (value.switching ? 'changed' : 'stalled')
+      const { canvas, spokenAt, ...time } = value.picture
       value.picture = undefined
       if (signal.aborted || !inPhoneRef.current || pausedRef.current || speech.call !== call.current ||
-        !element || !currentFrame(value, element) || time.commandId !== value.command?.id ||
-        Date.now() - time.capturedAt > 1800) return
+        !element || time.commandId !== value.command?.id) return 'changed'
+      if (!currentFrame(value, element)) return 'stalled'
+      if (value.now() - time.capturedAt > 1800) return 'stale'
+      let data: string
+      try { data = jpeg(canvas) } catch { return 'encode' }
+      const timeout = AbortSignal.timeout(2800)
       try {
         const response = await post<{ accepted: boolean }>('/frame', {
-          ...time, token: value.token, seq: ++value.seq, data: jpeg(canvas), speech,
-        }, { signal: AbortSignal.any([signal, value.controller.signal, AbortSignal.timeout(1800)]) })
-        if (!response.accepted) throw new Error()
+          ...time, token: value.token, seq: ++value.seq, data, speech: value.serverNow === undefined ? speech : { ...speech, spokenAt },
+        }, { signal: AbortSignal.any([signal, value.controller.signal, timeout]) })
+        return response.accepted ? 'sent' : 'rejected'
       } catch {
         // A camera fault must not drop the spoken question or close the mic.
-        if (!signal.aborted && capture.current === value) setStatus('未能同步这句话的画面，语音仍会发送。')
+        return capture.current !== value ? 'changed' : timeout.aborted ? 'timeout' : 'upload'
       }
     },
   }
@@ -416,7 +438,7 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
   const deadline = (value: Capture) => {
     value.deadlineTimer = window.setTimeout(() => {
       if (capture.current === value) { end(); setStatus('本次画面授权到期，已停止共享。') }
-    }, Math.max(0, value.deadline - Date.now()))
+    }, Math.max(0, value.deadline - value.now()))
   }
 
   const attach = async (value: Capture, element: HTMLVideoElement) => {
@@ -434,14 +456,17 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
       track.addEventListener('ended', lost, { once: true, signal: value.controller.signal })
       track.addEventListener('mute', lost, { once: true, signal: value.controller.signal })
       element.muted = true
+      element.playsInline = true
       element.srcObject = stream
       if (typeof element.requestVideoFrameCallback === 'function') {
-        const presented: VideoFrameRequestCallback = (_, frame) => {
+        const presented: VideoFrameRequestCallback = () => {
           if (capture.current !== value) return
-          value.lastPresented = frame.presentationTime
-          value.frameCallback = element.requestVideoFrameCallback(presented)
+          value.lastPresented = performance.now()
+          try { value.frameCallback = element.requestVideoFrameCallback(presented) }
+          catch { value.frameCallback = undefined }
         }
-        value.frameCallback = element.requestVideoFrameCallback(presented)
+        try { value.frameCallback = element.requestVideoFrameCallback(presented) }
+        catch { value.frameCallback = undefined }
       }
       await element.play()
       if (capture.current !== value) return
@@ -501,7 +526,10 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
         route: capability.route, registration: capability.registration, shareWithModel: true, remember,
         call: isAuthorizedVideo(selected) ? undefined : call.current })
       if (canceled()) return
-      value = { ...grant, source: selected, stream, media: media?.url, objectUrl: media?.objectUrl,
+      // Anchor the entire grant to host time. Do not stamp a queued picture
+      // with its arrival time, even if the phone clock jumps mid-call.
+      const origin = (grant.serverNow ?? Date.now()) - performance.now()
+      value = { ...grant, now: () => Math.round(origin + performance.now()), source: selected, stream, media: media?.url, objectUrl: media?.objectUrl,
         allowedHost: media?.allowedHost, tab, controller, seq: 0 }
       controller.signal.removeEventListener('abort', stopPendingTracks)
       capture.current = value
@@ -539,7 +567,7 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
     const settings = track.getSettings()
     generation.current++
     const next: Capture = { token: previous.token, source: 'camera', controller: new AbortController(),
-      seq: previous.seq, deadline: previous.deadline, switching: true }
+      seq: previous.seq, now: previous.now, serverNow: previous.serverNow, deadline: previous.deadline, switching: true }
     capture.current = next
     setSwitching(true)
     setLens(undefined)
@@ -576,8 +604,8 @@ export function useVisionControls({ paused = false, inPhone, callInProgress, ope
   const send = async () => {
     const value = capture.current, element = video.current
     if (!value || !element || !inPhoneRef.current || pausedRef.current || !value.lastCapturedAt
-      || Date.now() - value.lastCapturedAt > 3900 || !currentFrame(value, element)) return setStatus('暂时没有新画面可发送。')
-    const capturedAt = Date.now()
+      || value.now() - value.lastCapturedAt > 3900 || !currentFrame(value, element)) return setStatus('暂时没有新画面可发送。')
+    const capturedAt = value.now()
     try {
       await post('/image', { token: value.token, requestId: requestId(), commandId: value.command?.id,
         capturedAt, data: jpeg(snapshot(element, 800)) }, { signal: value.controller.signal })

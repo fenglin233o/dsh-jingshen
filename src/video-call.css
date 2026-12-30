@@ -280,6 +280,9 @@
   max-height: 5.6em;
 }
 .jingshen-window[data-video] .spirit-voice-status[data-error] { color: #ffd2c5; }
+.spirit-voice-picture { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.jingshen-window[data-video] .spirit-voice-picture { color: #afffe1; }
+.jingshen-window[data-video] .spirit-voice-picture[data-warning] { color: #ffd2c5; }
 .jingshen-window[data-video] .spirit-voice-caption { color: #fff; font-size: 15px; }
 .jingshen-window[data-video] .spirit-voice-heard { color: #cdd7ef; }
 .jingshen-window[data-video] :is(.spirit-voice-heard, .spirit-voice-caption) { max-width: min(100%, 70ch); }

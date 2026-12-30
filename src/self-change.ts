@@ -75,6 +75,7 @@ export interface SelfChangeJournal {
   files: (SelfChangeDifference & { state: 'pending' | 'written' | 'restored' })[]
 }
 export interface SelfChangeRecord {
+  origin?: { sessionId:string; startSeq:number; throughSeq:number }
   schema: 1; id: string; createdAt: string
   recoveryScript: string
   input: z.infer<typeof SelfChangeBeginInput>
@@ -273,7 +274,7 @@ export class SelfChangeBook {
     }
   }
 
-  begin(input: unknown): SelfChangeRecord {
+  begin(input: unknown, origin?:SelfChangeRecord['origin']): SelfChangeRecord {
     const parsed = SelfChangeBeginInput.parse(input)
     if (new Set(parsed.targets).size !== parsed.targets.length) throw new Error('Duplicate change target')
     if (parsed.parentId) this.read(parsed.parentId)
@@ -284,7 +285,7 @@ export class SelfChangeBook {
     })
     const id = randomUUID(), directory = this.directoryFor(id)
     mkdirSync(directory, { mode: 0o700 })
-    const record: SelfChangeRecord = { schema: 1, id, createdAt: stamp(), recoveryScript: join(directory, 'recover.mjs'), input: parsed, targets: [], state: 'candidate',
+    const record: SelfChangeRecord = { schema: 1, id, ...(origin && {origin}), createdAt: stamp(), recoveryScript: join(directory, 'recover.mjs'), input: parsed, targets: [], state: 'candidate',
       verifications: [], activation: [], history: [] }
     try {
       const recovery = readRegular(fileURLToPath(new URL('../scripts/spirit-recover.mjs', import.meta.url)))

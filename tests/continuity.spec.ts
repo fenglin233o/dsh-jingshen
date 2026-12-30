@@ -57,6 +57,11 @@ it('links exact native turns while keeping only visible excerpts and preserving 
     expect(continuity.recent(1)[0]).toMatchObject({ sessionId, startSeq: 4, throughSeq: 10, assistantExcerpt: '公开回答与分歧', outcome: 'completed' })
     expect(String(continuity.recent(1)[0]?.ownerExcerpt)).toHaveLength(360)
     expect(new Continuity(store).throughSeq(sessionId, 4)).toBe(10)
+    expect(continuity.turnContaining(sessionId, 2, 9)).toBe(4)
+    expect(continuity.turnContaining(sessionId, 1, 9)).toBeUndefined()
+    expect(continuity.turnContaining(sessionId, 2, 3)).toBeUndefined()
+    expect(continuity.turnContaining(sessionId, 2, 11)).toBeUndefined()
+    expect(continuity.turnContaining('different-session', 2, 9)).toBeUndefined()
 
     const page = publicSessionPage({ cursor: 10, hasMore: false, nextBeforeSeq: null,
       records: messages.map(raw => ({ type: 'event' as const, event: { ...raw, data: JSON.parse(JSON.stringify(raw.data)) } })) }, 4)

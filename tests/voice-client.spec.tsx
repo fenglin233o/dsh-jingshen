@@ -46,6 +46,7 @@ async function mount(output: VoiceAvailability['output'] = null, detectedVoices:
   transcription?: string
   microphone?: () => Promise<MediaStream>
   addWorklet?: () => Promise<void>
+  permission?: Promise<Response>
 } = {}) {
   const spoken: Utterance[] = [], calls: string[] = []
   let list = detectedVoices
@@ -103,7 +104,7 @@ async function mount(output: VoiceAvailability['output'] = null, detectedVoices:
         if (stream === controller) { stream = undefined; controller.close() }
       }, { once: true })
     } }))
-    if (action === 'unmute') return Response.json({ grant: 'recording' })
+    if (action === 'unmute') return options.permission ?? Response.json({ grant: 'recording' })
     if (action === 'audio') return Response.json({ text: options.transcription ?? '' })
     if (action === 'speech') return options.speech?.(init?.signal) ?? Response.json({ error: '宿主语音不可用' }, { status: 503 })
     return Response.json({ ok: true })
@@ -136,17 +137,16 @@ async function mount(output: VoiceAvailability['output'] = null, detectedVoices:
   }
 }
 
-it('关麦立即停止正在初始化的采集，随后重新开麦只安装一次采集处理器', async () => {
+it('先准备本地处理器，期间关麦不再请求设备，随后重新开麦只安装一次处理器', async () => {
   const worklet = Promise.withResolvers<void>()
   const addWorklet = vi.fn(() => worklet.promise)
   const track = () => Object.assign(new EventTarget(), { stop: vi.fn() })
-  const first = track(), second = track()
-  const microphone = vi.fn().mockResolvedValueOnce({ getTracks: () => [first], getAudioTracks: () => [first] })
-    .mockResolvedValueOnce({ getTracks: () => [second], getAudioTracks: () => [second] })
+  const second = track()
+  const microphone = vi.fn().mockResolvedValueOnce({ getTracks: () => [second], getAudioTracks: () => [second] })
   const view = await mount(breeze, [], { input, microphone, addWorklet })
   await view.click('接通并开麦')
   await view.click('关麦')
-  expect(first.stop).toHaveBeenCalledTimes(1)
+  expect(microphone).not.toHaveBeenCalled()
   expect(view.micPort.onmessage).toBeNull()
   await view.click('开麦')
   await act(async () => worklet.resolve())
@@ -169,6 +169,34 @@ it('缺少 Breeze 凭据时可以接通仅字幕，收到回复不发声', async
   expect(view.spoken).toHaveLength(0)
   await view.click('挂断')
   expect(view.calls).toContain('hangup')
+})
+
+it.each([true, false])('授权往返时本地保留第一句，撤权或断线时丢弃，授权结果 %s', async accepted => {
+  const permission = Promise.withResolvers<Response>()
+  const track = Object.assign(new EventTarget(), { stop: vi.fn() })
+  const microphone = vi.fn(async () => ({ getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream))
+  localStorage.setItem('personal-spirit:mic-threshold-db', '-24')
+  const view = await mount(breeze, [], { input, microphone, permission: permission.promise, transcription: '第一句' })
+  expect(view.element.textContent).not.toContain('开口阈值')
+  expect(view.element.querySelector('input[type=range]')).toBeNull()
+  await view.click('接通并开麦')
+  await act(async () => {
+    for (let i = 0; i < 55; i++) view.micPort.onmessage?.(new MessageEvent('message', {
+      data: new Float32Array(480).fill(i < 10 ? i % 2 ? .005 : .009 : 0),
+    }))
+  })
+  expect(view.calls).not.toContain('audio')
+  if (!accepted) await view.disconnect()
+  await act(async () => permission.resolve(Response.json({ grant: 'first' })))
+  expect(view.calls.filter(action => action === 'audio')).toHaveLength(accepted ? 1 : 0)
+  if (accepted) {
+    expect(view.element.textContent).toContain('刚听到：第一句')
+    await act(async () => { track.dispatchEvent(new Event('mute')) })
+    expect(view.element.textContent).toContain('麦克风已中断')
+    expect(view.calls).toContain('mute')
+  }
+  expect(view.micPort.onmessage).toBeNull()
+  expect(track.stop).toHaveBeenCalledOnce()
 })
 
 it('已配置 Breeze 凭据时可以明确选择仅转写', async () => {
@@ -345,7 +373,7 @@ it('麦克风待机和噪声不取消生成，正常输入后一次新的收音�
   const status = () => view.element.querySelector('.spirit-voice-status')?.textContent
   const frames = async (energy: number, count: number) => act(async () => {
     for (let i = 0; i < count; i++) view.micPort.onmessage?.(new MessageEvent('message', {
-      data: new Float32Array(480).fill(energy),
+      data: new Float32Array(480).fill(energy >= .05 && i % 2 ? energy * .5 : energy),
     }))
   })
   expect(status()).toBe('正在适应环境声音')

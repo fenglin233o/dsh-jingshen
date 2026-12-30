@@ -6,7 +6,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { GenerateOptions, StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
 import { sameRoute } from './vision-model.ts'
 import { callStream, holdImage, questionImage, SpeechFrames, type SpeechFrame, type SpokenQuestion } from './voice-vision.ts'
-import { MAX_WAV_BYTES, RECORD_RATE, speechLanguage, type VoiceAvailability, type VoiceDelivery, type VoiceEvent, type VoiceMessage } from './voice-protocol.ts'
+import { MAX_WAV_BYTES, RECORD_RATE, speechLanguage, type PictureReport, type PictureStage,
+  type VoiceAvailability, type VoiceDelivery, type VoiceEvent, type VoiceMessage } from './voice-protocol.ts'
 import { VoiceProviderDiscovery, type VoiceProviders } from './voice-providers.ts'
 import type { VoiceCut, VoiceSource } from './voice-native.ts'
 
@@ -21,7 +22,7 @@ export interface VoiceOptions {
 }
 type PublishedMessage = VoiceMessage & { source?: VoiceSource }
 type CallDelivery = VoiceDelivery & { source?: VoiceSource; breezeRequested?: boolean; detach?: () => void }
-type Recipient = { call?: string; scene?: AbortSignal }
+type Recipient = { call?: string; request?: string; scene?: AbortSignal }
 type Call = {
   id: string
   providers: VoiceProviders
@@ -43,7 +44,7 @@ type Call = {
   seen: Set<string>
   check(): void
 }
-type Question = SpokenQuestion & { heard?: Call['heard']; input: NonNullable<VoiceAvailability['input']>['kind'] }
+type Question = SpokenQuestion & { heard?: Call['heard']; input: NonNullable<VoiceAvailability['input']>['kind']; request?: string }
 const MAX_MESSAGES = 32
 const MAX_PENDING_BYTES = 8 * 1024 * 1024
 const messageBytes = (message: VoiceDelivery) => 128 + 2 * (message.id.length + message.text.length)
@@ -140,7 +141,7 @@ export class VoiceService {
     const mixed = questions.some(q => q.signal !== first.signal)
       || this.current && this.current.questions[0]?.signal !== first.signal
     if (this.current) this.finish(turn)
-    const target: Recipient = mixed ? {} : { call: first.call }
+    const target: Recipient = mixed ? {} : { call: first.call, request: questions.at(-1)?.request }
     if (mixed) for (const question of questions) question.release?.()
     this.current = { turn, questions: mixed ? [] : questions, target }
     this.recipients.set(turn, target)
@@ -167,13 +168,16 @@ export class VoiceService {
       const active = !question.signal.aborted, frame = questionImage(question)
       const heard = active && question.heard && Date.now() - question.heard.at < 60_000 ? question.heard : undefined
       return { input: question.input, active, ...(heard && { heard }),
-        picture: frame ? { source: frame.source, seq: frame.time.seq, capturedAt: frame.time.capturedAt } : null }
+        ...(question.pictureStage && { pictureStage: !frame && question.pictureStage === 'paired' ? 'unpaired' : question.pictureStage }),
+        picture: frame ? { source: frame.source, seq: frame.time.seq, capturedAt: frame.time.capturedAt,
+          ...(frame.spokenAt && { audioLagMs: frame.time.capturedAt - frame.spokenAt }) } : null }
     })
   }
 
   stream(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
     const current = this.current
-    if (!current?.questions.some(q => q.frame) || options.purpose || !this.options.mainId || options.sessionId !== this.options.mainId) return next()
+    if (!current || options.purpose || !this.options.mainId || options.sessionId !== this.options.mainId) return next()
+    if (!current.questions.some(q => q.frame)) return next()
     return callStream(this.options.ctx, options, current.questions, next,
       ownerMessageId => this.options.cutGeneration?.({ ownerMessageId, revoked: true }),
       scene => { current.dispatched = current.target.scene = scene })
@@ -285,7 +289,7 @@ export class VoiceService {
         scene.addEventListener('abort', withdraw, { once: true, signal: call.abort.signal })
         queued.detach = () => scene.removeEventListener('abort', withdraw)
       }
-      try { call.receive({ type: 'speech', message: delivery }) }
+      try { call.receive({ type: 'speech', message: delivery, ...(target?.request && { request: target.request }) }) }
       catch { this.hangup(call.id, '连接已断开') }
     }
   }
@@ -307,7 +311,17 @@ export class VoiceService {
     call.heard = undefined
   }
 
-  async input(id: string, requestId: string, audio: Uint8Array<ArrayBuffer>, caller: AbortSignal, grant: string) {
+  // Build outside the input handler so queued receipts cannot retain the
+  // upload, normalized pixels, microphone or recording after a frame expires.
+  private pictureReporter(id: string, request: string, signal: AbortSignal, seq?: number) {
+    return (stage: PictureStage) => {
+      if (signal.aborted) return
+      try { this.calls.get(id)?.receive?.({ type: 'picture', request, stage, seq }) }
+      catch { this.hangup(id, '连接已断开') }
+    }
+  }
+
+  async input(id: string, requestId: string, audio: Uint8Array<ArrayBuffer>, caller: AbortSignal, grant: string, report?: PictureReport) {
     const call = this.requireCall(id)
     if (!call.receive || !call.providers.input || !call.mic || call.mic.id !== grant) throw new Error('麦克风授权已结束')
     if (call.transcription) throw new Error('上一段语音仍在处理中')
@@ -321,9 +335,18 @@ export class VoiceService {
     const input = call.providers.input
     try {
       signal.throwIfAborted()
-      const photo = await mic.frames.take(requestId, this.options.ctx, signal)
+      let invalid = false
+      // A timed-out upload may have crossed the wire before its acknowledgement
+      // was lost. Do not use that photograph, even if the server staged it.
+      if (report && report !== 'sent') mic.frames.discard(requestId)
+      const photo = await mic.frames.take(requestId, this.options.ctx, signal, () => { invalid = true })
       signal.throwIfAborted()
       this.requireCall(id)
+      const stage: PictureStage | undefined = photo ? 'paired' : invalid ? 'invalid' : report === 'sent' ? 'unpaired' : report
+      // A receipt is scoped to the mic grant and carries no media or credentials.
+      const notify = report && this.pictureReporter(id, requestId, mic.signal, photo?.frame.time.seq)
+      if (stage) notify?.(stage)
+      signal.throwIfAborted()
       const joint = input.info.kind === 'native-audio' && photo && photo.frame.current() ? photo : undefined
       const hearing = joint ? AbortSignal.any([signal, joint.frame.signal]) : signal
       // Revoking a camera cancels the joint request, not the independent microphone grant.
@@ -340,13 +363,17 @@ export class VoiceService {
       const text = result.text.trim()
       const sound = result.sound?.trim()
       call.heard = sound ? { source: input.info.model, sound, at: Date.now() } : undefined
-      if (/<unk>/iu.test(text) || !/[\p{L}\p{N}]/u.test(text)) return { text: '', sound }
+      if (/<unk>/iu.test(text) || !/[\p{L}\p{N}]/u.test(text)) {
+        if (photo) notify?.('skipped')
+        return { text: '', sound }
+      }
       // Identical browser request ids on a later connection must not claim an older chat receipt.
       const receipt = createHash('sha256').update(JSON.stringify([id, requestId])).digest('hex')
       await this.options.submit({ requestId: `voice:${receipt}`, text }, signal, messageId => {
         if (signal.aborted) return
         if (call.heard) call.heard.owner = messageId
-        const question: Question = { owner: messageId, input: input.info.kind, call: id, signal: mic.signal, heard: call.heard }
+        const question: Question = { owner: messageId, input: input.info.kind, call: id, signal: mic.signal, heard: call.heard,
+          request: report && requestId, pictureStage: stage, notify }
         if (photo) {
           mic.frames.remember(photo.frame)
           holdImage(question, photo.frame)

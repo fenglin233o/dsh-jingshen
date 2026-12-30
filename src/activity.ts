@@ -8,7 +8,7 @@ const Call = z.object({
   status: z.enum(['pending', 'returned', 'error']), hostState: z.literal(true).optional(),
 })
 const Activity = z.object({
-  links: z.number(), reactions: z.number(), checkpointSeq: z.number(), startSeq: z.number(), recent: z.array(Call), checkpoint: z.array(Call),
+  ownerId: z.string().optional(), links: z.number(), reactions: z.number(), checkpointSeq: z.number(), startSeq: z.number(), recent: z.array(Call), checkpoint: z.array(Call),
 })
 export type Action = z.infer<typeof Call>
 export type ActivityState = z.infer<typeof Activity>
@@ -20,7 +20,9 @@ export const activityProjection: ProjectionDefinition<'jingshenActivity', Activi
       const { links, reactions } = event.data.source
       return { ...state, links, reactions }
     }
-    if (event.type === 'turn/start') return { ...state, startSeq: event.seq }
+    if (event.type === 'turn/start') return { ...state, startSeq: event.seq, ownerId: undefined }
+    if (event.type === 'user/message' && event.data.source.kind === 'user' && !Object.hasOwn(event.data.source, 'principal'))
+      return { ...state, ownerId: event.data.id }
     if (event.type === 'tool/call') {
       const { turn, step, callId, name } = event.data
       const call: Action = { turn, step, callId, name, startSeq: state.startSeq, seq: event.seq, status: 'pending' }

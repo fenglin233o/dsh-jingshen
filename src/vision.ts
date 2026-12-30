@@ -35,7 +35,7 @@ const startInput = z.object({
 }).strict()
 const tokenInput = z.object({ token: uuid }).strict()
 const pollInput = tokenInput.extend({ call: uuid.optional() })
-const speechInput = z.object({ call: uuid, grant: uuid, request: uuid }).strict()
+const speechInput = z.object({ call: uuid, grant: uuid, request: uuid, spokenAt: z.number().int().positive().optional() }).strict()
 const jpeg = z.string().min(32).max(1_350_000).regex(/^[A-Za-z0-9+/]+={0,2}$/)
 const frameInput = tokenInput.extend({
   seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
@@ -67,7 +67,7 @@ type Grant = {
 type Capture = {
   disposeLogin?: () => void
   call?: { id: string; dispose: () => void }
-  scene: AbortController; formerToken?: string; seq: number; lastSpeechAt?: number
+  scene: AbortController; formerToken?: string; seq: number; lastSpeechSeq?: number; lastSpeechAt?: number
   token: string; source: Source; expires: number; deadline: number; grant: Grant
   command?: WatchCommand; playingUntil?: number; last?: SampleTime
   library?: { host: string; selected?: string }
@@ -163,6 +163,7 @@ export class LiveVision {
     capture.recent = []
     capture.last = undefined
     capture.lastSpeechAt = undefined
+    capture.lastSpeechSeq = undefined
     capture.playingUntil = undefined
   }
 
@@ -213,22 +214,28 @@ export class LiveVision {
     const previous = capture.last
     // VAD closes after a pause. A live heartbeat may have arrived since the last voiced syllable.
     // Don't retime that picture to the end of the pause or roll the playback clock backwards.
-    if (!this.recent(time.capturedAt) || time.seq <= capture.seq
-      || previous && time.capturedAt < previous.capturedAt - (speech ? 2000 : 0)) return false
+    // A small heartbeat can overtake a JPEG on a mobile uplink. Order within
+    // each lane and bound skew across them, preserving the actual capture time.
+    const lastSeq = speech ? capture.lastSpeechSeq ?? 0 : capture.seq
+    const reorderWindow = !speech ? 0 : speech.spokenAt === undefined ? 2000 : freshMs
+    if (!this.recent(time.capturedAt) || time.seq <= lastSeq
+      || time.seq === (speech ? capture.seq : capture.lastSpeechSeq)
+      || previous && time.capturedAt < previous.capturedAt - reorderWindow) return false
     if (capture.command?.id !== commandId) return false
     if (isPlayer(capture.source) && (capture.source !== 'tab-video' || time.mediaTime !== undefined)) {
       if (capture.command?.action !== 'play' || capture.command.expires <= this.now() || time.mediaTime === undefined) return false
       if (!speech && previous?.mediaTime !== undefined && time.mediaTime > previous.mediaTime) capture.playingUntil = this.now() + freshMs
     }
     if (speech) {
+      if (speech.spokenAt !== undefined && (speech.spokenAt > time.capturedAt || time.capturedAt - speech.spokenAt > 250)) return false
       if (capture.lastSpeechAt !== undefined && time.capturedAt <= capture.lastSpeechAt) return false
       const signal = capture.scene.signal
       const current = () => !signal.aborted && this.current()?.token === token
-      if (!data || !stage?.({ source: capture.source, time, route: capture.grant.route, signal, current }, data)) return false
+      if (!data || !stage?.({ source: capture.source, time, spokenAt: speech.spokenAt, route: capture.grant.route, signal, current }, data)) return false
       capture.lastSpeechAt = time.capturedAt
-    }
+      capture.lastSpeechSeq = time.seq
+    } else capture.seq = time.seq
     capture.expires = this.now() + leaseMs
-    capture.seq = time.seq
     if (!previous || time.capturedAt >= previous.capturedAt) capture.last = time
     // Playback heartbeats stay responsive while generation is pending. There is no backlog of stale pixels.
     if (!speech && data && !capture.pending && this.now() >= capture.nextSample) void this.infer(capture, time, data)
@@ -460,7 +467,7 @@ export function registerVision(ctx: Context, options: {
           observe: request => observeScene(ctx, agent, request),
         }, allowedHost)
         if (connected) live.bindCall(token, connected)
-        return reply(201, { token, deadline: live.snapshot().deadline })
+        return reply(201, { token, deadline: live.snapshot().deadline, serverNow: Date.now() })
       }
       const suppliedToken = tokenInput.passthrough().parse(input).token
       if (!live.owns(suppliedToken, access.login, route === '/stop')) return reply(403, { error: '此连接未获该画面的授权。' })

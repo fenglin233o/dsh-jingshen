@@ -3,6 +3,8 @@ import { setImmediate } from 'node:timers/promises'
 import { createUserMessage, type ContextFormed, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
+import type { PresentedFile } from '@deepseek-ai/dsh-tool-present/types'
+import { fileLimit } from './delivery-protocol.ts'
 import type { Store } from '../upstream/src/app/store.ts'
 import type { TurnReference } from './continuity.ts'
 import { choreography, expressionKinds, expressionLimit, expressionReplayMs,
@@ -38,7 +40,7 @@ type Tone = z.infer<typeof Tone>
 type Expression = Pick<ExpressionEvent, 'kind' | 'until' | 'sessionId'>
 type Rest = { kind: 'sleep' | 'idle'; until: string }
 type Media = { kind: 'audio' | 'video' | 'camera' | 'image'; state: 'playing' | 'observing'; id: string; title?: string }
-type Source = { kind: 'native'; sessionId: string; messageId: string; seq: number; turn?: number; historical?: true }
+type Source = { kind: 'native'; sessionId: string; messageId: string; seq: number; turn?: number; historical?: true; presentation?: true }
   | ({ kind: 'say'; turn: number } & TurnReference)
 type Quote = { id: string; unavailable: true } | { id: string; cursor: number; author: 'owner' | 'spirit'; source: Source; text: string }
 export interface ConversationMessage {
@@ -79,6 +81,11 @@ export class Conversation {
       CREATE TABLE IF NOT EXISTS spirit_chat_input (
         request_id TEXT PRIMARY KEY, message_id TEXT UNIQUE NOT NULL, text TEXT NOT NULL, accepted INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS spirit_chat_delivery (
+        main_id TEXT NOT NULL, seq INTEGER NOT NULL, turn INTEGER NOT NULL, message_id TEXT, files TEXT NOT NULL,
+        PRIMARY KEY(main_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS spirit_chat_delivery_message ON spirit_chat_delivery(main_id, message_id, turn, seq);
       CREATE TABLE IF NOT EXISTS spirit_chat_action (id TEXT PRIMARY KEY, input TEXT NOT NULL, result TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS spirit_chat_presence (key TEXT PRIMARY KEY, revision INTEGER NOT NULL, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS spirit_chat_expression (
@@ -138,6 +145,24 @@ export class Conversation {
           }
         } else if (event.type === 'user/message' && event.data.source.kind === 'user' && !Object.hasOwn(event.data.source, 'principal')) {
           this.recordOwner(event.data.id, textOf(event.data.content), event.seq, event.time)
+        } else if (!historical && event.type === 'deliverables/presented') {
+          // The Host emits this event only after the scoped present tool succeeds.
+          // Store it atomically with the native cursor, across page/restart boundaries.
+          const files = event.data.files.slice(0, fileLimit).filter(f => typeof f.path === 'string' && f.path.length <= 4096)
+            .map(f => ({ path: f.path, description: f.description?.slice(0, 160) }))
+          if (files.length) this.store.db.prepare('INSERT INTO spirit_chat_delivery(main_id,seq,turn,files) VALUES(?,?,?,?)')
+            .run(this.mainId, event.seq, event.data.turn, JSON.stringify(files))
+        } else if (event.type === 'turn/end') {
+          const { turn, reason } = event.data
+          const pending = this.store.db.prepare('SELECT seq FROM spirit_chat_delivery WHERE main_id=? AND message_id IS NULL AND turn=? ORDER BY seq LIMIT 1')
+            .get(this.mainId, turn)
+          if (pending && reason.kind === 'completed') {
+            // A present-only turn still has an addressable native receipt. Do
+            // not invent an assistant reply, trigger speech, or replay a draft.
+            const messageId = 'presented:' + pending.seq
+            this.append({ id: this.nativeId(messageId), author: 'spirit', text: '会话交付的文件', at: iso(event.time),
+              source: { kind: 'native', sessionId: this.mainId, seq: Number(pending.seq), messageId, turn, presentation: true } }, false)
+          } else if (pending) this.store.db.prepare('DELETE FROM spirit_chat_delivery WHERE main_id=? AND turn=? AND message_id IS NULL').run(this.mainId, turn)
         } else if (event.type === 'assistant/message' && !event.data.interrupted) {
           const { message, turn } = event.data
           const delivery = approvedReply(this.mainId, message.id)
@@ -155,6 +180,25 @@ export class Conversation {
       }
       if (seq !== Number(row.seq)) this.store.db.prepare('UPDATE spirit_chat_native SET seq=? WHERE session_id=?').run(seq, this.mainId)
     })
+  }
+
+  recentDeliveries() {
+    // Receipt count and names only, never open a file just to draw the panel.
+    const rows = this.store.db.prepare(`SELECT d.seq,d.turn,d.message_id,d.files,m.value->>'$.at' AS at
+      FROM spirit_chat_delivery d JOIN spirit_chat_message m ON d.message_id=m.id AND m.main_id=d.main_id
+      WHERE d.main_id=? ORDER BY d.seq DESC LIMIT 24`).all(this.mainId)
+    return rows.map(row => ({ id: String(row.seq), turn: Number(row.turn), sessionId: this.mainId, messageId: String(row.message_id), at: String(row.at),
+      names: (JSON.parse(String(row.files)) as PresentedFile[]).map(f => f.path.split(/[\\/]/u).at(-1)?.slice(0, 160) || '文件') }))
+  }
+
+  presented(messageId: string): PresentedFile[] {
+    const items: PresentedFile[] = []
+    for (const row of this.store.db.prepare('SELECT files FROM spirit_chat_delivery WHERE main_id=? AND message_id=? ORDER BY seq')
+      .iterate(this.mainId, messageId)) {
+      items.push(...JSON.parse(String(row.files)) as PresentedFile[])
+      if (items.length >= fileLimit) break
+    }
+    return items.slice(0, fileLimit)
   }
 
   prepareInput(input: ChatSubmission): InputRecord {
@@ -462,6 +506,10 @@ export class Conversation {
         value.source.kind === 'native' ? value.source.seq : this.nativeOffset() - 1)
     if (!result.changes) {
       return this.requireMessage(value.id)
+    }
+    if (value.author === 'spirit' && value.source.sessionId === this.mainId && value.source.turn !== undefined) {
+      this.store.db.prepare('UPDATE spirit_chat_delivery SET message_id=? WHERE main_id=? AND turn=? AND message_id IS NULL')
+        .run(value.id, this.mainId, value.source.turn)
     }
     const message = { ...value, cursor: Number(result.lastInsertRowid), ...(replyId ? { replyTo: this.quote(replyId) } : {}) }
     if (publish) for (const listener of this.listeners) this.store.afterCommit(() => listener(message))

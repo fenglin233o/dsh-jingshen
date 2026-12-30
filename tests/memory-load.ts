@@ -12,7 +12,7 @@ import type { Store as DB } from '../upstream/src/app/store.ts'
 
 const root = resolve(process.argv[2] || '.')
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
-assert(['0.5.1','0.5.2','0.5.3','0.5.4'].includes(version))
+assert(['0.5.1','0.5.2','0.5.3','0.5.4','0.5.5'].includes(version))
 const current = version !== '0.5.1'
 const load = (path: string) => import(pathToFileURL(join(root, path)).href)
 const { ExperienceBook }: { ExperienceBook: typeof Book } = await load('src/experience.ts')

@@ -1,3 +1,4 @@
+import type { PanelLocation } from './panel-state.ts'
 import { spiritFetch, requestId } from './web-client.ts'
 import {
   useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
@@ -11,6 +12,8 @@ import { useVisionControls } from './vision-client.tsx'
 import { VoiceCall, type VoiceCallState } from './voice-client.tsx'
 import { Quote, Reactions, useMessageMenu, validReactions, validReference,
   type MessageRef, type Reaction, type SpiritMessage } from './replies.tsx'
+import { FileCards } from './file-cards.tsx'
+import fileCss from './file-cards.css?raw'
 import css from './spirit-ui.css?raw'
 import callCss from './video-call.css?raw'
 
@@ -338,9 +341,18 @@ function useWorkArea(launcher: React.RefObject<HTMLDivElement | null>) {
   return edges
 }
 
+// rc.1 can replace the complete shell.overlay slot while the document and
+// owner session stay open. A short one-shot hand-off on this document also
+// survives a fresh module instance. Never persist or restore an action.
+type Reading = { owner:string; mode:'manage'|'chat'; location:PanelLocation; until:number }
+const address = Symbol.for('dsh-jingshen.temporary-reading.v1')
+function readingPlace() {
+  return document as Document & { [address]?:Reading }
+}
 export interface SpiritWindowProps {
+  retainReading?:boolean
   hideLauncher?: boolean
-  renderManagement(openSession: (sessionId: string) => Promise<void>): ReactNode
+  renderManagement(openSession: (sessionId: string) => Promise<void>, location:PanelLocation): ReactNode
   renderModels(sessionId: string): ReactNode
   saveBreezeKey?(key: string): Promise<void>
   renderNativeInteractions?(sessionId: string, onPendingChange: (pending: number) => void): ReactNode
@@ -349,7 +361,7 @@ export interface SpiritWindowProps {
   openSignal?: number
 }
 
-export function SpiritWindow({ hideLauncher, renderManagement, renderModels, renderNativeInteractions, openSource, saveBreezeKey, onMainId, openSignal }: SpiritWindowProps) {
+export function SpiritWindow({ retainReading, hideLauncher, renderManagement, renderModels, renderNativeInteractions, openSource, saveBreezeKey, onMainId, openSignal }: SpiritWindowProps) {
   const [mode, setMode] = useState<WindowMode>('closed')
   const [draft, setDraft] = useState<{ text: string; reply?: MessageRef }>({ text: '' })
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -381,6 +393,38 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
   const showing = mode !== 'closed'
   const chat = useSpiritChat(showing)
   const { data, error, unread, acknowledge, refresh, publication } = chat
+  const location = useRef<PanelLocation>({})
+  const fromRecord = useRef<{owner:string; address:PanelLocation} | undefined>(undefined)
+  const last = useRef<Reading | undefined>(undefined)
+  const returning = useRef<Reading | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!retainReading) return
+    const doc = readingPlace()
+    const prior = doc[address]
+    delete doc[address]
+    if (prior && prior.until >= Date.now()) returning.current = prior
+    return () => {
+      if (!last.current) return
+      const saved = { ...last.current, until:Date.now()+1800 }
+      doc[address] = saved
+      setTimeout(() => { if (doc[address]===saved) delete doc[address] }, 1800)
+    }
+  }, [retainReading])
+  useLayoutEffect(() => {
+    if (error || mode !== 'closed' || hideLauncher) returning.current = undefined
+    if (returning.current && data?.mainId) {
+      const prior = returning.current
+      returning.current = undefined
+      if (prior.owner === data.mainId && prior.until>=Date.now()) {
+        location.current = prior.location
+        setMode(prior.mode)
+      }
+    }
+    if (error || fromRecord.current?.owner!==data?.mainId) fromRecord.current=undefined
+    if (mode!=='manage' && mode!=='closed') location.current = {}
+    last.current = data && !error && !hideLauncher && (mode==='manage' || mode==='chat')
+      ? { owner:data.mainId, mode, location:location.current, until:0 } : undefined
+  }, [data?.mainId, error, hideLauncher, mode])
   const notifications = [
     ...(unread ? [`${unread} 条未读`] : []),
     ...(nativePending ? [`${nativePending} 项需要处理`] : []),
@@ -529,9 +573,14 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
   }
   const toggleMedia = (panel: 'voice' | 'vision') => setMediaPanel(current => current === panel ? undefined : panel)
   const leaveForSession = async (sessionId: string) => {
-    if (sessionId === data?.mainId) { reveal(); return }
-    await openSource(sessionId)
-    close()
+    // Return to the inspected point after a native conversation. Keep only
+    // addresses and numeric pose. The board rechecks the login before use.
+    const address=location.current
+    const owner=data?.mainId
+    if (sessionId!==owner) await openSource(sessionId)
+    if (mode==='manage' && owner && address.activity?.scope) fromRecord.current={owner,address}
+    if (sessionId===owner) reveal()
+    else close()
   }
   const visitSource = async (sessionId: string) => {
     setSourceError('')
@@ -607,7 +656,8 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
         aria-keyshortcuts="Shift+F10" {...actions.bind(row)}>
         <div className="jingshen-bubble">
           {row.replyTo && <Quote target={row.replyTo} mainId={data.mainId} locate={locate} />}
-          <div className="jingshen-message-text" dir="auto">{row.text}</div>
+          {Array.isArray(row.files?.cards) && row.files.cards.length > 0 && Array.isArray(row.files.links) && row.author === 'spirit' && !otherSession
+            ? <FileCards row={row} files={row.files} /> : <div className="jingshen-message-text" dir="auto">{row.text}</div>}
         </div>
         <div className="jingshen-message-meta">
           <Reactions row={row} enabled={canRespond && !reacting} react={react} />
@@ -622,7 +672,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
 
   return <div className="jingshen-dock" ref={root} data-active-call={isPhone || undefined}
     style={{ '--jingshen-work-left': `${left}px`, '--jingshen-work-right': `${right}px` } as CSSProperties}>
-    <style>{css}{fishCss}{callCss}</style>
+    <style>{css}{fishCss}{callCss}{fileCss}</style>
     <span className="jingshen-gesture-announcement" role="status" aria-live="polite">
       {action && <span key={action.id}>小肥鱼{choreography[action.kind][0]}</span>}
     </span>
@@ -662,7 +712,12 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
             <button type="button" className="jingshen-icon" title="选择主会话模型" aria-label="选择主会话模型"
               disabled={!data || !!error} onClick={() => { setMediaPanel(undefined); setMode('model') }}><Icon name="model" /></button>
             <button type="button" className="jingshen-icon" title="管理精神"
-              aria-label="管理精神" disabled={!data || !!error} onClick={() => { setMediaPanel(undefined); setMode('manage') }}><Icon name="settings" /></button>
+              aria-label="管理精神" disabled={!data || !!error} onClick={() => {
+                const saved=fromRecord.current
+                location.current=saved && saved.owner===data?.mainId ? saved.address : {}
+                fromRecord.current=undefined
+                setMediaPanel(undefined); setMode('manage')
+              }}><Icon name="settings" /></button>
           </>}
           {data && vision.entry}
           {isPhone && <button type="button" className="jingshen-icon" title="语音选项" aria-label="语音选项"
@@ -677,7 +732,7 @@ export function SpiritWindow({ hideLauncher, renderManagement, renderModels, ren
             action={action} onCall={onCall} listening={onCall && call?.phase === 'listening'} speaking={speaking} /></div>
           <VoiceCall active={!!data && !paused && !error} optionsOpen={mediaPanel === 'voice'} optionsId={`${id}-voice`}
             onCallChange={setCall} saveBreezeKey={saveBreezeKey} pictures={vision.pictures} videoButtons={vision.buttons} />
-        </div> : mode === 'manage' && data ? <div className="jingshen-management">{renderManagement(leaveForSession)}</div>
+        </div> : mode === 'manage' && data ? <div className="jingshen-management">{renderManagement(leaveForSession,location.current)}</div>
           : mode === 'model' ? <div className="jingshen-model-view">
             {data ? renderModels(data.mainId) : <p>连接到主会话后可选择模型。</p>}
           </div> : <>

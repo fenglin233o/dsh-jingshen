@@ -1,3 +1,4 @@
+import type { MessageFiles } from './delivery-protocol.ts'
 import {
   useId, useLayoutEffect, useRef, useState,
   type KeyboardEvent, type MouseEvent, type PointerEvent,
@@ -14,6 +15,7 @@ export type MessageRef = {
 export type Reaction = { author: Author; emoji: string }
 export type SpiritMessage = MessageRef & {
   at: string
+  files?: MessageFiles
   replyTo?: MessageRef | { id: string; unavailable: true }
   reactions?: Reaction[]
 }

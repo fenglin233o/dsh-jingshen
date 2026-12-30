@@ -1,3 +1,5 @@
+import { atlasPage,type AtlasRequest } from './history-atlas.ts'
+import { motionBatch,motionPage } from './motion-history.ts'
 import type { ExperienceBook } from './experience.ts'
 import { latestAssignment, type Ticket } from '../upstream/src/core/index.ts'
 
@@ -6,6 +8,9 @@ export const workerId = (ticket: Ticket) => `spirit-${ticket.id}-${latestAssignm
 // A closed read protocol. No dynamic SQL, capabilities, file names or model
 // objects arrive from a session. The caller chooses the one database at boot.
 export const queries = {
+  motion: (book: ExperienceBook, mainId: string, cursor?: string, since?: string, core?:boolean, early?:boolean, batch?:boolean) =>
+    batch&&cursor ? motionBatch(book.store.db,mainId,cursor,since,core,early) : motionPage(book.store.db,mainId,cursor,since,core,early),
+  atlas: (book: ExperienceBook, mainId:string,input:AtlasRequest)=>atlasPage(book.store.db,mainId,input),
   working: (book: ExperienceBook, limit: number, pins: string[], subject: string) => book.workingMemories(limit, pins, subject),
   meaning: (book: ExperienceBook, id: string, condition: string | undefined, offset: number, limit: number) =>
     ({ meaning: book.reproduce(id, condition), affected: book.affected(id, offset, limit) }),
@@ -34,8 +39,18 @@ export const queries = {
     const experiences = book.archivedExperiences(tickets.map(t => t.id), reflections)
     const tasks = tickets.map((ticket, i) => ({ ...ticket, sessionId: workerId(ticket), experience: experiences[i] }))
     const memories = book.memories().filter(m => m.state !== 'forgotten')
+    // Resolve method provenance in the archive's own WAL snapshot. No
+    // verification paths, commands, tool arguments or withdrawn methods.
+    const methods = book.store.db.prepare(`SELECT p.memory_id,
+      p.value->>'$.intent.id' AS intent, p.value->>'$.intent.revision' AS revision,
+      CASE WHEN p.value->>'$.operation.kind'='verification' THEN p.value->>'$.operation.changeId' END AS change_id
+      FROM spirit_practice p JOIN spirit_memory m ON p.memory_id=m.id
+      WHERE m.value->>'$.state' IS NOT 'forgotten'`).all().map(row=>({
+        memoryId:row.memory_id, ...(row.intent && {intent:{id:row.intent,revision:row.revision}}),
+        ...(row.change_id && {changeId:row.change_id}),
+      }))
     // Transfer ownership of a complete JSON object, not a clone of every record.
-    return new TextEncoder().encode(JSON.stringify({ tasks, memories, reflections }))
+    return new TextEncoder().encode(JSON.stringify({ tasks, memories, reflections, methods }))
   },
 }
 export type Method = keyof typeof queries

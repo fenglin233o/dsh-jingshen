@@ -26,7 +26,7 @@ function device(deviceId: string, facingMode?: string) {
   return { track, stream: { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream }
 }
 
-async function setup(options: { screen?: boolean; switching?: Promise<Response> } = {}) {
+async function setup(options: { screen?: boolean; switching?: Promise<Response>; hostOffset?: number; legacy?: boolean } = {}) {
   vi.useFakeTimers()
   const camera = vi.fn<MediaDevices['getUserMedia']>()
   const screen = vi.fn<MediaDevices['getDisplayMedia']>()
@@ -41,7 +41,10 @@ async function setup(options: { screen?: boolean; switching?: Promise<Response> 
     requests.push({ path: action, payload })
     if (action === 'capability') return Response.json({ registration: 'model-1', route: { provider: 'test', model: 'native' } })
     if (action === 'switch' && options.switching) return options.switching
-    if (action === 'start' || action === 'switch') return Response.json({ token: 'token-' + ++scene, deadline: Date.now() + 300_000 })
+    if (action === 'start' || action === 'switch') {
+      const serverNow = Date.now() + (options.hostOffset ?? 0)
+      return Response.json({ token: 'token-' + ++scene, serverNow: options.legacy ? undefined : serverNow, deadline: serverNow + 300_000 })
+    }
     if (action === 'poll') return Response.json({ watching: false, pending: false, wantImage: true })
     return Response.json({ accepted: true })
   })
@@ -90,10 +93,40 @@ async function setup(options: { screen?: boolean; switching?: Promise<Response> 
   const speech = { call: 'call-1', grant: 'mic-1', request: 'request-1' }
   return { camera, screen, grant, click, button, share, video, holder, actions, render, speech,
     show: (next: string) => { pixels = next },
-    hear: () => pictures.hear(), mute: () => pictures.mute(), hangup: () => act(async () => pictures.hangup()),
+    hear: (lagMs?: number) => pictures.hear(lagMs), mute: () => pictures.mute(), hangup: () => act(async () => pictures.hangup()),
     submit: () => act(async () => pictures.submit(speech, new AbortController().signal)),
     spoken: () => actions('frame').filter(frame => !!frame.speech) }
 }
+
+it('只在解码更新且语音未积压时取帧，手机时钟漂移不改变采样时间', async () => {
+  const view = await setup({ hostOffset: -12_000 })
+  view.camera.mockResolvedValue(device('front', 'user').stream)
+  let totalVideoFrames = 1
+  Object.defineProperty(view.video, 'getVideoPlaybackQuality', { value: () => ({ totalVideoFrames, droppedVideoFrames: 0 }) })
+  await view.grant()
+  const anchored = Date.now() - 12_000
+  vi.setSystemTime(Date.now() + 9_000)
+  await act(async () => vi.advanceTimersByTime(520))
+  view.video.currentTime = 1
+  view.hear()
+  expect(await view.submit()).toBe('stalled')
+  totalVideoFrames++
+  view.hear(600)
+  expect(await view.submit()).toBe('stale')
+  view.hear(26)
+  await view.submit()
+  expect(view.spoken()).toHaveLength(1)
+  expect(view.spoken()[0]).toMatchObject({ capturedAt: anchored + 520, speech: { ...view.speech, spokenAt: anchored + 494 } })
+})
+
+it('回退旧宿主时保持原严格语音图片格式', async () => {
+  const view = await setup({ legacy: true })
+  view.camera.mockResolvedValue(device('front', 'user').stream)
+  await view.grant()
+  view.hear(40)
+  expect(await view.submit()).toBe('sent')
+  expect(view.spoken()[0]!.speech).toEqual(view.speech)
+})
 
 it('未授权不调用媒体 API，无法共享屏幕时明确禁用，拒绝摄像头后不沿用同意', async () => {
   const view = await setup()
@@ -154,9 +187,11 @@ it('翻转前释放旧视频轨并丢弃那一面的未提交帧，保留递增�
   await view.submit()
   expect(view.spoken()).toHaveLength(0)
   view.show('DDDD')
-  view.hear()
+  view.hear(31)
   await view.submit()
-  expect(view.spoken()[0]).toMatchObject({ token: 'token-2', seq: 3, data: 'DDDD', speech: view.speech })
+  const rearFrame = view.spoken()[0]!
+  expect(rearFrame).toMatchObject({ token: 'token-2', seq: 3, data: 'DDDD',
+    speech: { ...view.speech, spokenAt: Number(rearFrame.capturedAt) - 31 } })
   await view.hangup()
   expect(rear.track.readyState).toBe('ended')
   expect(view.video.srcObject).toBeNull()

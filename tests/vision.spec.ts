@@ -26,6 +26,23 @@ function fixture(remember = false) {
 }
 
 describe('live vision', () => {
+  it('orders call shots separately from overtaking heartbeats and rejects mismatched audio timing and replays', () => {
+    const test = fixture()
+    const token = test.start('camera')
+    const stage = vi.fn(() => true)
+    const camera = (seq: number, capturedAt: number, spokenAt: number) =>
+      test.vision.frame({ token, seq, capturedAt, speech: { call: 'c', grant: 'g', request: 'r', spokenAt }, data: 'synthetic' }, stage)
+    expect(test.frame(token, 3)).toBe(true)
+    expect(camera(2, 19_300, 18_000)).toBe(false)
+    expect(camera(2, 19_300, 19_301)).toBe(false)
+    expect(camera(2, 19_300, 19_260)).toBe(true)
+    expect(camera(2, 19_450, 19_450)).toBe(false)
+    expect(camera(4, 19_300, 19_300)).toBe(false)
+    expect(camera(4, 15_000, 15_000)).toBe(false)
+    expect(test.frame(token, 1)).toBe(false)
+    expect(stage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ spokenAt: 19_260, time: { seq: 2, capturedAt: 19_300 } }), 'synthetic')
+  })
+
   it('keeps only increasing fresh observations in a bounded window without extending a stale camera lease', async () => {
     const test = fixture()
     const token = test.start('camera')
