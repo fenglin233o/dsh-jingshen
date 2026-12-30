@@ -27,7 +27,7 @@ export type State = Pick<Snapshot, 'tasks' | 'memories' | 'health' | 'busy'> & {
   working?: { startSeq?: number; ownerMessageId?: string; question?: string; tool?: string; status?: string; seq?: number }
   pursuit?: ReturnType<Pursuit['view']>
   deliveries?: (ReturnType<Conversation['recentDeliveries']>[number] & { startSeq?: number })[]
-  runtime?: { version: string; runtimeHash: string }
+  runtime?: { version: string; targetDsh?: string; runtimeHash: string }
   permissions?: { mode: PermissionMode; status: 'applied' | 'pending' | 'error'; detail?: string; scope?: string; nativePreset?: string; revision?: number }
   viewVersion?: string
   autonomy?: { state: 'running' | 'paused' | 'stopped'; reason?: string; recoverable?: boolean }

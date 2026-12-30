@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-// Use the same 0.4.0-rc.1 login as Web. Each isolated restart has a new origin and credential.
+// Use the same 0.4.0-rc.2 login as Web. Each isolated restart has a new origin and credential.
 export async function testLogin(url, expectedOrigin) {
   const target = new URL(url)
   assert(target.hostname === '127.0.0.1' && target.origin === expectedOrigin)

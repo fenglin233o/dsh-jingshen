@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * Controlled integration test against the real Harness 0.4.0-rc.1 host.
+ * Controlled integration test against the real Harness 0.4.0-rc.2 host.
  * This file is both a CLI driver and a test-only Cordis companion plugin.
  * Its local deterministic adapter emits protocol fixtures, not model reasoning.
  * No provider account, paid request, or external message is used.
  *
- * node tests/runtime-smoke.mjs --runtime /path/to/rc1-install --scratch /tmp/spirit-runtime-test
+ * node tests/runtime-smoke.mjs --runtime /path/to/rc2-install --scratch /tmp/spirit-runtime-test
  * Use --suite open-activity to exercise the real idle timer in a separate profile.
  * --suite activity | prefix | replies compares the same Web entry on two builds.
  * The test driver and its companion always come from this checkout. Use --package
@@ -513,7 +513,7 @@ function findSessionId(value) {
   return [...flatten(value)].find(item => typeof item.sessionId === 'string')?.sessionId
 }
 
-// Keep a test-only Loader entry separate from the install under test. 0.4.0-rc.1
+// Keep a test-only Loader entry separate from the install under test. 0.4.0-rc.2
 // rejects two distinct sources that both claim a browser package's name.
 export function fixtureEntry(scratch, source) {
   const root = join(scratch, 'host-fixture')
@@ -544,7 +544,7 @@ async function main() {
   assert(['activity', 'work', 'prefix', 'replies', 'default', 'open-activity', 'mediation', 'chat', 'voice', 'approval-ui', 'world', 'memory', 'presentation', 'activation'].includes(suite), `Unknown runtime suite ${suite}`)
   const reportPath = join(scratch, 'report.json'), addressFile = join(scratch, 'runtime-address.json')
   const runtimeVersion = JSON.parse(readFileSync(join(runtime, 'node_modules/@deepseek-ai/dsh/package.json'))).version
-  assert.equal(runtimeVersion, '0.4.0-rc.1', 'This controlled integration test targets an exact Harness generation')
+  assert.equal(runtimeVersion, '0.4.0-rc.2', 'This controlled integration test targets an exact Harness generation')
   assert(existsSync(join(packageSource, 'lib/index.js')), 'Build Spirit before running runtime-smoke.mjs')
   const packageManifest = JSON.parse(readFileSync(join(packageSource, 'package.json')))
   const packageName = packageManifest.name
@@ -669,6 +669,7 @@ async function main() {
     const running = await request('/state', undefined, false)
     if (['0.5.4','0.5.5'].includes(packageManifest.version)) {
       assert.equal(running.runtime.version, packageManifest.version)
+      assert.equal(running.runtime.targetDsh, runtimeVersion)
       assert.equal(running.experimentalWorkContext?.enabled ?? false, workTrial)
       if (bootNumber === 1) assert.equal(running.runtime.runtimeHash, build.indexSha256)
     }
@@ -722,7 +723,7 @@ async function main() {
       assert.equal((await boot()).mainId, mainId)
       assert.notEqual(read(addressFile).pid, current.pid)
       assert.equal(read(marker), current.pid, 'the reverted plugin no longer runs the new startup callback')
-      evidence('supervised real 0.4.0-rc.1 restart, receipt runtime hash and executed startup marker agree, rollback and subsequent boot restore the original implementation',
+      evidence('supervised real 0.4.0-rc.2 restart, receipt runtime hash and executed startup marker agree, rollback and subsequent boot restore the original implementation',
         { originalHash: build.indexSha256, runningHash: expected, status: receipt.status, sameMain: true })
       await complete(mainId)
       return
@@ -771,7 +772,7 @@ async function main() {
           assert(!feed.events.some(e => e.playback))
           await page.screenshot({ path: join(scratch, 'expression-covered.png') })
           await notice.getByRole('button', { name: /Continue|继续/ }).click()
-          evidence('0.4.0-rc.1 preview dialog leaves the covered launcher pending without a false playback report')
+          evidence('0.4.0-rc.2 preview dialog leaves the covered launcher pending without a false playback report')
         }
         await diagnose()
         await poll(async () => {
@@ -783,7 +784,7 @@ async function main() {
         assert(played.every(e => e.playback?.surface === 'launcher' && e.playback.mode === 'motion'))
         assert.deepEqual(await page.evaluate(() => window.actions), submitted)
         assert.deepEqual(errors, [])
-        evidence('native tool to 0.4.0-rc.1 Chromium launcher, distinct consecutive waves and heart, then native session reads the visible playback reports',
+        evidence('native tool to 0.4.0-rc.2 Chromium launcher, distinct consecutive waves and heart, then native session reads the visible playback reports',
           { reports: played.map(e => ({ kind: e.kind, surface: e.playback.surface, visibleMs: e.playback.visibleMs })) })
         await complete(mainId)
       } finally { await browser.close() }
@@ -979,7 +980,7 @@ async function main() {
     assert.equal(refusal.result.decision.ticketId, undefined)
     evidence('declining a real owner request records model authorship and creates no task')
 
-    // A provider-confirmed overflow exercises the normal 0.4.0-rc.1 automatic recovery
+    // A provider-confirmed overflow exercises the normal 0.4.0-rc.2 automatic recovery
     // path. The deliberately content-free summary cannot restore plugin state.
     await request('/overflow-once', { sessionId: mainId })
     const overflowing = randomUUID()
@@ -991,7 +992,7 @@ async function main() {
     const continued = (await request('/trace')).trace.find(row => row.scriptId === afterCompact)
     assert.equal(continued?.working?.orientation?.revision, state2.revision)
     assert(!continued.working.activeIntents.some(item => item.id === shared.id))
-    evidence('real 0.4.0-rc.1 context overflow and native compaction retain the current orientation and do not revive cancelled work')
+    evidence('real 0.4.0-rc.2 context overflow and native compaction retain the current orientation and do not revive cancelled work')
 
     const subagentRuns = async () => (await request('/trace')).lifecycle
     const completedRun = async start => poll(async () => (await subagentRuns()).find(value => value.event === 'subagent/end'
@@ -1128,7 +1129,7 @@ async function main() {
         event.type === 'job/settled' && event.data.jobId === runningJob.id && event.data.status === 'killed'),
       'owner revocation kills the delegated background job', 6000)
       if (stoppedJob) {
-        // 0.4.0-rc.1 replaces the cause of a still-stopping job if its owner tears down first.
+        // 0.4.0-rc.2 replaces the cause of a still-stopping job if its owner tears down first.
         assert(['kill', 'teardown'].includes(stoppedJob.data.cause))
         assert.equal(stoppedJob.data.producerReported, true)
         assert.match(stoppedJob.data.detail, /精神委派的权限或活动状态已改变/)

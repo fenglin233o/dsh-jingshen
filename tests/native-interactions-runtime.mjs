@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-/** Submit and answer through the real 0.4.0-rc.1 Web client and scoped Remote approval broker. */
+/** Submit and answer through the real 0.4.0-rc.2 Web client and scoped Remote approval broker. */
 export async function verifyNativeInteractionsRuntime({ browserUrl, mainId, state, scratch, request, inspect, scriptText, evidence, complete, poll }) {
   const require = createRequire(import.meta.url)
   const { chromium } = require('playwright')

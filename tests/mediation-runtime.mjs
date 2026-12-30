@@ -6,7 +6,7 @@ import { join } from 'node:path'
 const textOf = message => message.content.filter(part => part.type === 'text').map(part => part.text).join('')
 const successfulReplies = result => result.events.filter(event => event.type === 'assistant/message' && !event.data.interrupted).map(event => event.data.message)
 
-/** Follows the 0.4.0-rc.1 published stream, persistent messages and the public conversation using the same native IDs. */
+/** Follows the 0.4.0-rc.2 published stream, persistent messages and the public conversation using the same native IDs. */
 export async function verifyMediationRuntime({ mainId, state, scratch, browserUrl, request, run, inspect, turn, evidence, complete, poll, findSessionId, scriptText }) {
   const provenance = async (sessionId, messageId) => (await request(`/mediation?${new URLSearchParams({ sessionId, messageId })}`, undefined, false)).records
   const matchingReply = (result, text) => {
@@ -37,7 +37,7 @@ export async function verifyMediationRuntime({ mainId, state, scratch, browserUr
   const workspace = await request('/project-workspace', {})
   assert.equal(main.preset, 'dsh-jingshen')
   assert(!(await request('/workspaces')).some(record => record.sessionIds.includes(mainId)))
-  // 0.4.0-rc.1 only allows selecting a new preset before the first turn. Exercise the actual same-ID change.
+  // 0.4.0-rc.2 only allows selecting a new preset before the first turn. Exercise the actual same-ID change.
   const overridden = await request('/native-create', { sessionId: mainId, cwd: main.header.cwd, agentPreset: 'standard' })
   assert.equal(overridden.sessionId, mainId)
   assert.equal((await inspect(mainId)).preset, 'standard')

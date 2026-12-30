@@ -18,7 +18,7 @@ const textOf = message => message?.content.filter(b => b.type === 'text').map(b 
 // A local UTF-8 proxy, not a tokenizer and not a cache. Price entire equal
 // records only. Never count a common substring inside a changed record. Include
 // tools, system, all messages, and projected deferred tool definitions in the
-// record where the addition appears (the rc.1 pi-ai projection). No source
+// record where the addition appears (the rc.2 pi-ai projection). No source
 // metadata, clocks from the log, or opaque transport fields enter this metric.
 function records({ tools = [], system, messages }) {
   const result = []

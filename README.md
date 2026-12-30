@@ -1,14 +1,16 @@
 # 精神 · dsh-jingshen
 
-> **[精神 0.5.5](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.5)**　从「小肥鱼 → 管理精神」进入三维历史。选中一份记录，沿实际引用查看它怎样被使用、修订或撤回，再点「查看依据」打开原件。[更新说明](marketplace/release-notes.md) · [实测范围](docs/ACCEPTANCE-0.5.5.md) · [从 0.5.4 升级](docs/EVOLUTION.md)
+> **[精神 0.5.5 · DSH RC.2 兼容版](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.5-dsh-rc.2)**　从「小肥鱼 → 管理精神」进入三维历史。选中一份记录，沿实际引用查看它怎样被使用、修订或撤回，再点「查看依据」打开原件。[更新说明](marketplace/release-notes.md) · [实测范围](docs/ACCEPTANCE-0.5.5.md) · [从 RC.1 升级](docs/EVOLUTION.md)
 
 **精神**是 fenglin 基于 SuperAgent 开发的个人 AI 助手，包名为 `dsh-jingshen`。在 DeepSeek Harness 的工作画幅里点一下小肥鱼，就能进入它的主会话。
 
-**精神 0.5.5** 精确适配 [Harness 0.4.0-rc.1](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.1)，宿主为预发布版。使用 Node.js 24.22.3 及以上的 24.x，或 26.13.1 及以上。[0.5.1](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 搭配 0.3.0-rc.5。各版本分别安装，升级前先备份并在副本上演练。
+**先核对 `dsh --version`。** 两个包的插件版本都是 `0.5.5`。使用 DSH `0.4.0-rc.1` 时请选[原发行 v0.5.5](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.5)。本页的 `v0.5.5-dsh-rc.2` 精确适配 [Harness 0.4.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.4.0-rc.2)，宿主为预发布版。使用 Node.js 24.22.3 及以上的 24.x，或 26.13.1 及以上。[0.5.1](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.1) 搭配 0.3.0-rc.5。各版本分别安装，升级前先备份并在副本上演练。
 
 **建议暂勿部署到公网。** 2026-12-30 UTC，在独立目录安装上述宿主后，`npm audit --omit=dev` 对本次解析的依赖报告 21 项告警，其中 6 项高危、15 项中危，包含受影响的依赖链。请在本机或受控网络使用，复查自己的安装环境并关注上游修复。[检查方法与限制](docs/ACCEPTANCE-0.5.5.md)
 
 **持续工作。** 主会话能按真实工具回执复核进度，补查遗漏。默认每个持续目标最多 48 个模型步骤、60 分钟，等待和暂停计入时间，可能产生额外服务费用。可暂停、恢复或停止。在现有配置中设置 `continuationSteps: 0` 并重启可关闭自动接续。已有工作段交接仍由 `experimentalWorkContext` 控制。[目标与限制](docs/GOALS-0.5.5.md) · [工作交接](docs/CONTINUOUS-ACTIVITY.md)
+
+**收音提示。** RC.1 的合成底噪测试中，连续通话重新开麦曾误发一段音频。本兼容版沿用原收音逻辑，未复测该场景。使用云端输入时可能发送环境声音并产生费用，不用时请关麦或挂断。
 
 **文件和通话。** 主会话交付的工作区文件可以从原消息打开，支持的音视频可就地播放。开麦后浏览器自动适应环境声音。共享摄像头或屏幕后，可在语音选项里逐句核对画面配对和主会话接收状态。[通话排查](docs/CALLS-0.5.5.md) · [操作与数据去向](docs/MEDIA.md)
 
@@ -34,11 +36,12 @@
 
 ## 安装与启动
 
-下载 [0.5.5 标签源码归档](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.5.tar.gz) 或检出 `v0.5.5`。源码包含与版本匹配的运行入口、界面和 Wasm。GitHub Release 只提供源码归档。本次未发布 npm。请在 Harness 中配置可用的非 Claude 模型，仓库不含模型密钥。已有实例先阅读[升级与完整恢复](docs/EVOLUTION.md)。
+下载 [0.5.5 的 RC.2 兼容版源码](https://github.com/fenglin233o/dsh-jingshen/archive/refs/tags/v0.5.5-dsh-rc.2.tar.gz) 或检出 `v0.5.5-dsh-rc.2`。源码包含与版本匹配的运行入口、界面和 Wasm。GitHub Release 只提供源码归档。本次未发布 npm。请在 Harness 中配置可用的非 Claude 模型，仓库不含模型密钥。已有实例先阅读[升级与完整恢复](docs/EVOLUTION.md)。
 
 ```sh
 # 以下仅用于独立新环境
-npm install --prefix "$PWD/test-host" --save-exact @deepseek-ai/dsh@0.4.0-rc.1
+umask 077
+npm install --prefix "$PWD/test-host" --save-exact @deepseek-ai/dsh@0.4.0-rc.2
 export PATH="$PWD/test-host/node_modules/.bin:$PATH"
 export DSH_HOME="$PWD/test-home"
 export JINGSHEN_STATE_DIR="$PWD/test-state"
@@ -86,7 +89,7 @@ dsh --profile jingshen --no-open
 
 ### 从已有实例升级
 
-从 0.5.4 升级继续使用同一版官方宿主。先停机保留原包、插件目录、个人改造、启动配置、完整 `DSH_HOME` 和外部 `stateDir`。在隔离副本上按[升级及回退步骤](docs/EVOLUTION.md)试装，核对主会话标识、旧消息、引用与授权。恢复原版时先另存所有新写入，再整套换回旧副本。切勿让旧程序直接写升级后的数据。更早的版本请先读该文档的分段说明。
+从 DSH 0.4.0-rc.1 上的 0.5.4 或 0.5.5 升级时，另备 RC.2 宿主，在隔离副本中用新 CLI 明确装入对应本地包。先停机并完整备份。插件版本号相同也要检查 `engines.dsh`、运行中的 `runtime.targetDsh` 和[入口摘要](docs/ACCEPTANCE-0.5.5.md)。请按[升级和回退步骤](docs/EVOLUTION.md)核对主会话、授权和工作区，回退时另存新写入、成套换回旧副本。
 
 ## 使用
 
@@ -142,7 +145,7 @@ dsh --profile jingshen --no-open
 
 ### 团队与子代理
 
-需要委派时，精神可以使用宿主的 `subagent` 从新上下文开始工作，或用 `subagent_fork` 带上已完成的轮次。子代理的消息和结果保留实际发送者。收到结果的精神会话可以采用、质疑、修订或搁置其中的判断。根会话启用官方“智能体团队”后，同一棵树还可共享任务板。成员共用检出目录，跨成员并行改动同一文件时要协调。根的团队开关、团队任务的认领、精神的持续意向分别由各自的状态管理。[0.4.0-rc.1 团队说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/team/agent-team/README.zh.md)
+需要委派时，精神可以使用宿主的 `subagent` 从新上下文开始工作，或用 `subagent_fork` 带上已完成的轮次。子代理的消息和结果保留实际发送者。收到结果的精神会话可以采用、质疑、修订或搁置其中的判断。根会话启用官方“智能体团队”后，同一棵树还可共享任务板。成员共用检出目录，跨成员并行改动同一文件时要协调。根的团队开关、团队任务的认领、精神的持续意向分别由各自的状态管理。[0.4.0-rc.2 团队说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/packages/team/agent-team/README.zh.md)
 
 持续活动需要已配置的模型、运行中的 Harness 和相应调用资源。记忆、技能、工具和实现可以学习与修改；这不等于直接训练所用 API 模型的权重。
 

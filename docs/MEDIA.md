@@ -6,7 +6,7 @@
 
 ## 谁会收到录音
 
-- **DeepSeek**　使用官方 API 或账号模型，在 Harness 插件管理中启用[官方「语音输入」](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/experimental/voice-input-bundle/README.zh.md)。确认当前选择为就绪的 DeepSeek 云端服务。精神通过宿主 `speechToText` 注册表固定 `deepseek-asr`，由[官方提供方](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/experimental/speech-to-text-deepseek/src/index.ts)把单声道 WAV 送到 [`/v1/tools/asr`](https://api-docs.deepseek.com/guides/asr/)。认证按该插件顺序优先账号、其次 API Key，可能与文字会话的计费途径不同。结果只含转写。官方套件另有本地提供方，精神不会调用它。切换到它将停止现有 DeepSeek 语音输入。
+- **DeepSeek**　使用官方 API 或账号模型，在 Harness 插件管理中启用[官方「语音输入」](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/packages/experimental/voice-input-bundle/README.zh.md)。确认当前选择为就绪的 DeepSeek 云端服务。精神通过宿主 `speechToText` 注册表固定 `deepseek-asr`，由[官方提供方](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/packages/experimental/speech-to-text-deepseek/src/index.ts)把单声道 WAV 送到 [`/v1/tools/asr`](https://api-docs.deepseek.com/guides/asr/)。认证按该插件顺序优先账号、其次 API Key，可能与文字会话的计费途径不同。结果只含转写。官方套件另有本地提供方，精神不会调用它。切换到它将停止现有 DeepSeek 语音输入。
 - **GPT-6.3 Astra**　选择 `openai` 官方 API 的 `gpt-6.3-astra`。使用 Harness 该提供方的 `apiKeyEnv` 凭据引用，未指定才读取宿主的 `OPENAI_API_KEY`。不提取 Codex 登录令牌，不向自定义兼容地址发送。rc.1 的会话消息只能传文字和图像。精神用独立的 [Responses 原生音频请求](https://developers.openai.com/api/docs/guides/audio-understanding)把这一段 16 kHz 单声道 PCM 和可用时的同句授权 JPEG 一起交给[同一个模型](https://developers.openai.com/api/docs/models/gpt-6.3-astra)。请求不带对话历史或工具，设置 `store: false`。语气、节奏、背景声等「声音观察」和原话分开显示。模型拒绝、响应不完整或返回模型不符时停止，绝不自动改用转写接口。
 - **其他 GPT**　确认使用官方 OpenAI API 后，可单独选择「同意独立转写并开麦」。这会把 WAV 发送给 [`gpt-transcribe`](https://developers.openai.com/api/docs/guides/speech-to-text)。该服务只接收录音。GPT-6.2 Sol 等主会话模型接收转写文字，另行授权视觉且该句配图成功时还会接收对应图片。其他渠道或必要信息缺失时界面会说明语音输入不可用。
 
@@ -25,13 +25,13 @@ WebRTC 人声检测只负责划分说话时段和打断。浏览器保留采集�
 ## Breeze 朗读
 
 1. 朗读使用 Breeze Blue 的「大肥鱼（迷糊版）」。可以先听官方页面上的试听，再自行在 Breeze 开发者账户创建一把 API 密钥。[迷糊版官方试听](https://breezeblue.ai/zh/voice-library/dafeiyu-dreamy-girl-voice-v8yud7hz7c9q2) · [Breeze API 密钥管理](https://breezeblue.ai/zh/app/developer/api-keys)
-2. 点通讯窗右上角的电话图标进入“语音通话”，打开右上角的“语音选项”，点击“配置 Breeze 密钥”（已有密钥时点“更新 Breeze 密钥”）。在专用输入框中填写后，点击“保存至 Harness”，通话会刷新语音配置。该操作通过 Harness 0.4.0-rc.1 的原生凭据服务在宿主保存 `BREEZE_API_KEY`。请勿把密钥发到聊天、填入其他插件页面或写入仓库。
+2. 点通讯窗右上角的电话图标进入“语音通话”，打开右上角的“语音选项”，点击“配置 Breeze 密钥”（已有密钥时点“更新 Breeze 密钥”）。在专用输入框中填写后，点击“保存至 Harness”，通话会刷新语音配置。该操作通过 Harness 0.4.0-rc.2 的原生凭据服务在宿主保存 `BREEZE_API_KEY`。请勿把密钥发到聊天、填入其他插件页面或写入仓库。
 
 选择 Breeze 后，只有通话收到的已交付回复正文会发送到 [Breeze 流式接口](https://docs.breezeblue.ai/api-reference/text-to-speech/stream-text-to-speech)。服务端根据文本和指定语气选择对应语言参数。没有设备朗读或其他 TTS 回退。宿主发送 `enable_logging=false`，请求跳过生成历史记录。各服务仍可能收取费用和保留运行日志。挂断不能收回已送达的请求。[Breeze 计费说明](https://docs.breezeblue.ai/concepts/pricing)
 
 ### 从命令行配置宿主密钥
 
-Harness 使用本地凭据文件时，可将 `BREEZE_API_KEY` 加入现有 `$DSH_HOME/.credentials.yaml` 的 `refs` 部分。未自定义时，文件默认位于 `~/.dsh/.credentials.yaml`。新建文件要写入 `version: 1`，已有文件沿用原有内容和版本。在 Linux 上请将文件权限设为 `0600`。[Harness 本地凭据说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.1/packages/credentials/credentials-local/README.zh.md)
+Harness 使用本地凭据文件时，可将 `BREEZE_API_KEY` 加入现有 `$DSH_HOME/.credentials.yaml` 的 `refs` 部分。未自定义时，文件默认位于 `~/.dsh/.credentials.yaml`。新建文件要写入 `version: 1`，已有文件沿用原有内容和版本。在 Linux 上请将文件权限设为 `0600`。[Harness 本地凭据说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/packages/credentials/credentials-local/README.zh.md)
 
 也可以通过宿主的同名启动环境变量提供密钥。例如在宿主的 Bash 终端执行下列命令，提示后输入实际密钥。
 
@@ -87,7 +87,7 @@ Astra 的听觉请求可同时接收语音和图像，提取原话及声音观�
 
 ## 隔离复测
 
-先构建插件，准备独立的官方 0.4.0-rc.1 宿主、Playwright Core、Chromium、FFmpeg 和 OpenSSL。语音测试使用真实 Web、pi-ai、官方 speech-to-text 服务及其 DeepSeek 提供方。子进程用测试密钥和合成脉冲，在进程内截获 HTTP 请求并模拟响应，不发送给在线模型。连续画面测试使用仅存在于隔离环境的受控适配器。通过只说明协议、授权和播放控制得到检验。云端可达性、准确度和自然对话效果需要单独验证。
+先构建插件，准备独立的官方 0.4.0-rc.2 宿主、Playwright Core、Chromium、FFmpeg 和 OpenSSL。语音测试使用真实 Web、pi-ai、官方 speech-to-text 服务及其 DeepSeek 提供方。子进程用测试密钥和合成脉冲，在进程内截获 HTTP 请求并模拟响应，不发送给在线模型。连续画面测试使用仅存在于隔离环境的受控适配器。通过只说明协议、授权和播放控制得到检验。云端可达性、准确度和自然对话效果需要单独验证。
 
 在插件源码目录运行以下命令，并将 `DSH_RUNTIME` 和 `PLAYWRIGHT_CORE` 指向测试安装目录和 playwright-core 包目录。相机先显示 5 秒纯红画面，再显示纯蓝画面。两段无声视频用于测试播放器和来源切换。
 

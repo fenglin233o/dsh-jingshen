@@ -1,4 +1,4 @@
-// Chromium + 0.4.0-rc.1 real Web, real pi-ai, DeepSeek STT service and cloud provider, simulated cloud responses.
+// Chromium + 0.4.0-rc.2 real Web, real pi-ai, DeepSeek STT service and cloud provider, simulated cloud responses.
 // node tests/voice-harness-browser-smoke.mjs RUNTIME PLAYWRIGHT FRESH_SCRATCH [RELEASE.tgz]
 import assert from 'node:assert/strict'
 import { deployment } from './fixtures/deployment.mjs'
@@ -25,7 +25,7 @@ const sampleRate = 24_000
 const { chromium } = createRequire(import.meta.url)(resolve(playwright))
 const binary = join(runtime, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
 const runtimeVersion = JSON.parse(readFileSync(join(dirname(binary), '../package.json'))).version
-assert.equal(runtimeVersion, '0.4.0-rc.1')
+assert.equal(runtimeVersion, '0.4.0-rc.2')
 assert(!existsSync(scratch), 'Use a fresh evidence directory')
 assert(['lib/client.js', 'lib/index.js'].every(entry => existsSync(join(source, entry))), 'Build Spirit first')
 

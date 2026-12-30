@@ -2,7 +2,33 @@
 
 0.5 的升级入口是管理员在宿主外独立运行的 `scripts/evolve.mjs`。普通模型调用没有切换整个安装的工具。只在已获授权的离线目录操作。本文的示例路径均为实验目录。
 
-## 从 0.5.4 到 0.5.5
+## 从 0.5.4 或原 0.5.5 升级到 RC.2 兼容版
+
+[原版 v0.5.5](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.5) 和 0.5.4 适配 DSH 0.4.0-rc.1。[本版 v0.5.5-dsh-rc.2](https://github.com/fenglin233o/dsh-jingshen/releases/tag/v0.5.5-dsh-rc.2) 适配 DSH 0.4.0-rc.2。两个 0.5.5 不按版本号自动区分。
+
+1. 停止原宿主、监督进程和写入者，完整备份旧宿主、插件、配置、整个 `DSH_HOME`、外部状态目录、工作区、个人改造、权限和链接目标。先在隔离副本演练，保持原路径映射，隔离真实凭据和外部收件渠道。不要让两个实例同时写一个目录。链接安装或有个人改造时先按下文核对差异。
+2. 在独立目录安装 `@deepseek-ai/dsh@0.4.0-rc.2`。用新 CLI 核实 `dsh --version`。从本标签源码按[本地打包步骤](../marketplace/README.md)构建，把下方变量指向生成包的绝对路径。两个版本的本地默认文件名相同，请分别保存。核对归档内 `package/package.json` 的 `engines.dsh`。保持原 profile、启动环境及路径。先将下方 `jingshen` 换成实际的副本 profile 名。只在已有副本中添加本地包，勿执行 `--from-default-profile`。如有独立监督进程，最后一行改用它原有的启动命令和状态目录。
+
+```sh
+umask 077
+dsh --version
+tar -xOzf "$COMPAT_TGZ" package/package.json
+dsh plugin --profile jingshen add "$COMPAT_TGZ"
+dsh --profile jingshen --no-open
+```
+
+3. 重载网页，在「小肥鱼 → 管理精神 → 访问权限」核对版本及[入口摘要](ACCEPTANCE-0.5.5.md)，并核对主会话、旧消息、记忆、交接、文件和权限。来自 0.5.4 的实例首次打开还会建表和索引。
+4. 回退前停机，把新写入的整套目录另存，再完整换回 RC.1 宿主、对应版本插件和备份的全部配置与数据。核实登录、主会话、文件和链接。不要让旧程序直接读写升级后的库。两套写入不会自动合并。
+
+### 文件与附件权限
+
+在 POSIX 上，RC.2 的 `write`、`apply_patch` 新建文本及 `ctx.fs.writeText` 请求 0644，实际权限受写入机的 umask 限制。022 下通常为 0644，077 下为 0600。新建二进制附件使用 0600。替换已有文件保留原权限位。共享目录中的文本可能被有目录访问权的其他用户读到。可在启动写入进程前设置 `umask 077`，或先建立仅本人可进入的 0700 目录。该设置不追溯旧文件。检查实际目录与文件权限，图形启动和远程进程可能继承不同的掩码。[官方说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-rc.2/docs/upgrade-guide/v0.4.0-rc.2/new-text-file-permissions/guide.zh.md)
+
+网页交付仍须当前账户授权、正确的主会话消息、工作区范围、文件版本及有效票据。本地文件权限和网页授权须分别核对。
+
+## 原 RC.1 环境内从 0.5.4 到 0.5.5 的历史步骤
+
+以下步骤限于[原版源码](https://github.com/fenglin233o/dsh-jingshen/tree/v0.5.5)。
 
 沿用官方 DSH 0.4.0-rc.1。先停机，保存原宿主、插件、启动配置、整个 `DSH_HOME`、外部 `stateDir`、工作区、个人源码改造、文件权限和链接目标。隔离外部收件渠道和凭据。状态目录路径参与主会话标识，在隔离环境演练时应保持原路径映射。只让一个宿主写入同一副本。
 
@@ -60,7 +86,7 @@
     "live": "/lab/instance/harness",
     "upstream": "/lab/official/dsh-new",
     "baselineRef": "npm @deepseek-ai/dsh@0.2.2-rc.5",
-    "upstreamRef": "npm @deepseek-ai/dsh@0.4.0-rc.1",
+    "upstreamRef": "npm @deepseek-ai/dsh@0.4.0-rc.2",
     "versionFile": "node_modules/@deepseek-ai/dsh/package.json"
   },
   "spirit": {
@@ -68,7 +94,7 @@
     "live": "/lab/instance/spirit",
     "upstream": "/lab/build/spirit-new",
     "baselineRef": "v0.4.6",
-    "upstreamRef": "v0.5.4",
+    "upstreamRef": "v0.5.5-dsh-rc.2",
     "ports": "/lab/reviewed/spirit",
     "decisions": []
   }
@@ -156,13 +182,13 @@ node /lab/run-2/recover.mjs restore /lab/run-2 /lab/separate-copy
 
 ```sh
 npm install --prefix /lab/old --save-exact @deepseek-ai/dsh@0.2.2-rc.5
-npm install --prefix /lab/new --save-exact @deepseek-ai/dsh@0.4.0-rc.1
+npm install --prefix /lab/new --save-exact @deepseek-ai/dsh@0.4.0-rc.2
 mkdir /lab/v046
 git archive v0.4.6 | tar -x -C /lab/v046
 npm ci
 npm run build
 mkdir /lab/new-spirit
-tar -xzf /lab/dsh-jingshen-0.5.4.tgz -C /lab/new-spirit
+tar -xzf /lab/dsh-jingshen-0.5.5.tgz -C /lab/new-spirit
 node tests/evolution-runtime.mjs /lab/old /lab/new /lab/v046 /lab/isolated-run /lab/new-spirit/package
 ```
 

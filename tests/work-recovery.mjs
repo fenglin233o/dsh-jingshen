@@ -1,4 +1,4 @@
-/** Isolated rc.1 Web host. Only the model is scripted. Keep plans out of
+/** Isolated rc.2 Web host. Only the model is scripted. Keep plans out of
  * owner text; assertions inspect the real wire inputs, log and public chat. */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'

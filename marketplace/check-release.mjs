@@ -16,7 +16,10 @@ try {
   if (license.status === 'DRAFT') warnings.push('Draft license. This checks package contents and index syntax only. No public distribution approved.');
   check(manifest.private !== true, 'personal/package.json must not be private.');
   check(manifest.name !== 'dsh-spirit', 'The public npm name dsh-spirit belongs to another project. Choose the actual publishing name first.');
-  check(manifest.engines?.dsh === '0.4.0-rc.1', 'This release targets Harness 0.4.0-rc.1.');
+  check(manifest.engines?.dsh === '0.4.0-rc.2', 'This release targets Harness 0.4.0-rc.2.');
+  for (const [name, version] of Object.entries({ ...manifest.peerDependencies, ...manifest.devDependencies })) {
+    if (name.startsWith('@deepseek-ai/dsh-')) check(version === manifest.engines.dsh, name + ' must match the target Harness release.');
+  }
   const parser = JSON.parse(await readFile(new URL(import.meta.resolve('@deepseek-ai/dsh-plugin-market-index/package.json')), 'utf8'));
   check(parser.version === manifest.engines?.dsh, 'Use the corresponding Harness market parser.');
   check(manifest.engines?.node === '^24.22.3 || >=26.13.1', 'Expected the tested Node.js ^24.22.3 || >=26.13.1 requirement.');

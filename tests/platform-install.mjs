@@ -17,7 +17,7 @@ const { values } = parseArgs({ options: {
 } })
 assert(values.archive, 'Pass --archive PATH to a trusted, locally built .tgz')
 const archive = resolve(values.archive)
-const host = '0.4.0-rc.1'
+const host = '0.4.0-rc.2'
 const targets = [['win32', 'x64'], ['darwin', 'arm64'], ['linux', 'arm64'], ['linux', 'x64']]
 const json = path => JSON.parse(readFileSync(path))
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -88,7 +88,9 @@ function inspect(packages, os, cpu) {
   assert.equal(pkg.engines.dsh, host)
   assert.equal(json(join(root, 'node_modules/@deepseek-ai/dsh/package.json')).version, host)
   for (const name of Object.keys(pkg.peerDependencies)) {
-    assert(existsSync(join(root, 'node_modules', name, 'package.json')), 'Missing host peer ' + name)
+    const manifest = join(root, 'node_modules', name, 'package.json')
+    assert(existsSync(manifest), 'Missing host peer ' + name)
+    if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(json(manifest).version, host, name)
   }
   for (const hook of ['preinstall', 'install', 'postinstall']) assert(!pkg.scripts?.[hook])
   const info = json(join(plugin, 'kernel/build.json'))

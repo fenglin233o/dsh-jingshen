@@ -1,4 +1,4 @@
-/** Real 0.4.0-rc.1 Web entry, mobile touch events, native tool loop and restart.
+/** Real 0.4.0-rc.2 Web entry, mobile touch events, native tool loop and restart.
  * Only generation is scripted. No external messages, accounts or deployments. */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'

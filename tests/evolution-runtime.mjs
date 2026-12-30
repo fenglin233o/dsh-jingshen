@@ -18,7 +18,7 @@ assert(root && !existsSync(root), 'Use a fresh, empty test location with at leas
 const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const bin = 'node_modules/@deepseek-ai/dsh/lib/bin.js', pkg = 'node_modules/@deepseek-ai/dsh/package.json'
 assert.equal(json(join(baseline, pkg)).version, '0.2.2-rc.5')
-assert.equal(json(join(upstream, pkg)).version, '0.4.0-rc.1')
+assert.equal(json(join(upstream, pkg)).version, '0.4.0-rc.2')
 assert.equal(json(join(old, 'package.json')).version, '0.4.6')
 assert.equal(json(join(source, 'package.json')).version, '0.5.5')
 const live = join(root, 'live'), harness = join(live, 'harness'), home = join(live, 'home'), spirit = join(live, 'spirit')
@@ -55,7 +55,7 @@ function adapt(id, liveDir, input, path) {
   return { live: liveDir, upstream: input, ports, decisions: [{ ...context, path, output: path }, { ...context, path: local, output: next }] }
 }
 const plan = { authority: 'Isolated fixture only. No real account, deployment or running instance.', state, home,
-  harness: { ...adapt('harness', harness, upstream, bin), versionFile: pkg, baseline, baselineRef: 'npm @deepseek-ai/dsh@0.2.2-rc.5', upstreamRef: 'npm @deepseek-ai/dsh@0.4.0-rc.1' },
+  harness: { ...adapt('harness', harness, upstream, bin), versionFile: pkg, baseline, baselineRef: 'npm @deepseek-ai/dsh@0.2.2-rc.5', upstreamRef: 'npm @deepseek-ai/dsh@0.4.0-rc.2' },
   spirit: { ...adapt('spirit', spirit, candidate, 'lib/index.js'), baseline: old, baselineRef: 'v0.4.6', upstreamRef: 'v0.5.5' } }
 const planFile = join(root, 'plan.json')
 save(planFile, JSON.stringify(plan, null, 2))

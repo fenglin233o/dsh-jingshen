@@ -1,4 +1,4 @@
-// Isolated 0.4.0-rc.1 deployment tests only. No system trust change or real DNS.
+// Isolated 0.4.0-rc.2 deployment tests only. No system trust change or real DNS.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, mkdirSync, writeFileSync } from 'node:fs'

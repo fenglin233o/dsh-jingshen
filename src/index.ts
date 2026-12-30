@@ -60,7 +60,10 @@ export const name = 'dsh-jingshen'
 export const inject = ['agents', 'agentPresets', 'modelController', 'sessionController', 'sessionPersistence', 'sessionProjections', 'workspaceRegistry',
   'permissionPresets', 'tools', 'systemPrompt', 'webServer', 'connection', 'connection:authentication', 'llm', 'attachments']
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)))
-const runtimeMetadata = { version: String(JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version),
+// Two 0.5.5 builds can use different Harness release candidates. Report the
+// loaded package's target separately from the version of the running CLI.
+const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'))
+const runtimeMetadata = { version: String(manifest.version), targetDsh: manifest.engines.dsh,
   runtimeHash: createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex') }
 export interface SpiritConfig { experimentalWorkContext: boolean; continuationSteps: number; continuationMinutes: number; stateDir: string; openIntervalMinutes: number; concurrency: number; maxRevisions: number; sourceRoot: string; harnessSourceRoot: string }
 const dataHome = join(homedir(), '.local', 'share')

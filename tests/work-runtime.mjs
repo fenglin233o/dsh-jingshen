@@ -1,4 +1,4 @@
-// Controlled protocol and workload test for a real rc.1 Web profile. The
+// Controlled protocol and workload test for a real rc.2 Web profile. The
 // adapter reads ONLY the request it receives. A separate driver checks every
 // answer against the input corpus and the public transcript, even on retries.
 import assert from 'node:assert/strict'

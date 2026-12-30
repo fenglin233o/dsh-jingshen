@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('0.4.0-rc.1 Web deployment', () => {
+describe('0.4.0-rc.2 Web deployment', () => {
   const path = '/personal-spirit/api/export'
   it('keeps the external mount for both application entry paths', async () => {
     const base = document.createElement('base')

@@ -10,6 +10,6 @@
     "submission": "node prepare-submission.mjs"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-plugin-market-index": "0.4.0-rc.1"
+    "@deepseek-ai/dsh-plugin-market-index": "0.4.0-rc.2"
   }
 }
